@@ -203,5 +203,65 @@ class TestStreamAndEprj3Parser(unittest.TestCase):
             self.assertEqual(out["components"][0]["refdes"], "J1")
 
 
+            # Verify CLI dump outputs clean JSON matching Board model
+            buf_dump = StringIO()
+            with patch("sys.stdout", buf_dump):
+                code_dump = cli.main(["dump", str(proj_dir)])
+            self.assertEqual(code_dump, 0)
+            dumped = json.loads(buf_dump.getvalue())
+            self.assertEqual(dumped["board_name"], "FixtureCoreBoard")
+            self.assertEqual(len(dumped["connectors"]), 1)
+            self.assertEqual(dumped["connectors"][0]["designator"], "J1")
+            self.assertEqual(dumped["connectors"][0]["layer"], "BOTTOM")
+            self.assertEqual(len(dumped["connectors"][0]["pins"]), 4)
+
+    def test_real_sample_eprj3_project(self) -> None:
+        sample_dir = Path(__file__).resolve().parent.parent / "samples" / "liion_555_demo"
+        self.assertTrue(sample_dir.exists(), f"Real sample project missing: {sample_dir}")
+
+        parsed = parse_eprj3(sample_dir)
+        board = parsed.to_board()
+        self.assertEqual(board.name, "锂电池555呼吸灯板")
+        self.assertEqual(board.component_count, 25)
+        self.assertEqual(board.net_count, 19)
+
+        by_ref = {c.refdes: c for c in board.connectors}
+        self.assertEqual(set(by_ref.keys()), {"J1", "J2"})
+
+        # Verify J1 (Type-C 10P connector)
+        j1 = by_ref["J1"]
+        self.assertEqual(j1.device_name, "TYPE-C-31-M-17")
+        self.assertEqual(j1.footprint, "USB-C-SMD_10P-P1.00-L6.8-W8.9")
+        self.assertEqual(j1.layer, LayerSide.TOP)
+        self.assertEqual(j1.rotation_deg, 270.0)
+        self.assertAlmostEqual(j1.pitch_mm or 0.0, 1.01, places=2)
+        j1_pins = {p.pin_number: p for p in j1.pins}
+        self.assertEqual(j1_pins["1"].net_name, "GND")
+        self.assertEqual(j1_pins["2"].net_name, "VBUS_5V")
+        self.assertEqual(j1_pins["3"].net_name, "CC1")
+        self.assertEqual(j1_pins["4"].net_name, "CC2")
+        self.assertIsNotNone(j1_pins["2"].x_mm)
+        self.assertIsNotNone(j1_pins["2"].y_mm)
+
+        # Verify J2 (2-pin JST-PH 2.0mm connector)
+        j2 = by_ref["J2"]
+        self.assertEqual(j2.footprint, "CONN-SMD_P2.00_S2B-PH-SM4-TB-LF-SN")
+        self.assertEqual(j2.layer, LayerSide.TOP)
+        self.assertEqual(j2.rotation_deg, 270.0)
+        self.assertAlmostEqual(j2.pitch_mm or 0.0, 2.0, places=3)
+        j2_pins = {p.pin_number: p for p in j2.pins}
+        self.assertEqual(j2_pins["1"].net_name, "VBAT")
+        self.assertEqual(j2_pins["2"].net_name, "GND")
+
+        # Verify `boardlink dump samples/liion_555_demo` outputs valid JSON
+        buf = StringIO()
+        with patch("sys.stdout", buf):
+            code = cli.main(["dump", str(sample_dir)])
+        self.assertEqual(code, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload["board_name"], "锂电池555呼吸灯板")
+        self.assertEqual([c["designator"] for c in payload["connectors"]], ["J1", "J2"])
+
+
 if __name__ == "__main__":
     unittest.main()

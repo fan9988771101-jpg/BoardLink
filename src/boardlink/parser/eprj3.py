@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from boardlink.models import ConnectorSpec, LayerSide, PadGeometry
+from boardlink.models import Board, Connector, ConnectorSpec, LayerSide, PadGeometry, Pin
 from boardlink.parser.stream import DocumentBlock, parse_record_stream
 
 MIL_TO_MM = 0.0254
@@ -101,6 +101,49 @@ class ComponentRecord:
                 mapping[pad.pin_number] = pad.net_name
         return mapping
 
+    def to_connector(self) -> Connector:
+        """Convert this component to the strongly typed `Connector` model."""
+        grouped_pads: dict[str, list[PadGeometry]] = {}
+        for pad in self.pads:
+            grouped_pads.setdefault(pad.pin_number, []).append(pad)
+
+        ordered_pin_nums = list(grouped_pads.keys())
+        for sp_num in self.symbol_pins:
+            if sp_num not in grouped_pads:
+                ordered_pin_nums.append(sp_num)
+
+        pins: list[Pin] = []
+        for pin_num in ordered_pin_nums:
+            pad_list = grouped_pads.get(pin_num, [])
+            sym_pin = self.symbol_pins.get(pin_num)
+            first_pad = pad_list[0] if pad_list else None
+            net_name = next((p.net_name for p in pad_list if p.net_name), "")
+            pins.append(
+                Pin(
+                    pin_number=pin_num,
+                    pin_name=sym_pin.pin_name if sym_pin else (first_pad.pin_name if first_pad else ""),
+                    pin_type=sym_pin.pin_type if sym_pin else "Undefined",
+                    net_name=net_name,
+                    x_mm=first_pad.x_mm if first_pad else None,
+                    y_mm=first_pad.y_mm if first_pad else None,
+                    layer=first_pad.layer if first_pad else self.layer,
+                    pads=pad_list,
+                )
+            )
+
+        return Connector(
+            refdes=self.refdes,
+            device_name=self.device_name,
+            footprint=self.footprint,
+            layer=self.layer,
+            x_mm=self.x_mm,
+            y_mm=self.y_mm,
+            rotation_deg=self.rotation_deg,
+            pitch_mm=self.pitch_mm,
+            pins=pins,
+            pads=list(self.pads),
+        )
+
     def to_connector_spec(self, board_name: str) -> ConnectorSpec:
         """Convert this component to a `ConnectorSpec` for geometry & rules layers."""
         if not self.has_pcb or self.layer is None or self.rotation_deg is None:
@@ -159,6 +202,24 @@ class ParsedBoard:
             for k in sorted(self.components)
             if self.components[k].is_connector
         ]
+
+    def to_board(self) -> Board:
+        """Build the strongly typed `Board` view containing all detected connectors."""
+        return Board(
+            name=self.name,
+            project_path=str(self.project_root),
+            schematic_files=[
+                str(p.relative_to(self.project_root)).replace("\\", "/")
+                for p in self.schematic_files
+            ],
+            pcb_files=[
+                str(p.relative_to(self.project_root)).replace("\\", "/")
+                for p in self.pcb_files
+            ],
+            component_count=len(self.components),
+            net_count=len(self.nets),
+            connectors=[c.to_connector() for c in self.connectors()],
+        )
 
     def extract_pin_context(self, refdes: str, pin_number: str) -> dict[str, Any]:
         """Extract local subcircuit context for one connector pin (peer ICs, pull-ups, etc.)."""
@@ -544,6 +605,10 @@ def _parse_pcbs(pcb_files: list[Path], components: dict[str, ComponentRecord]) -
                                 layer=comp_layer,
                                 net_name=net_name,
                                 pin_name=sym_pin.pin_name if sym_pin else "",
+                                pad_id=pad_local_id,
+                                local_x_mm=lx * MIL_TO_MM,
+                                local_y_mm=ly * MIL_TO_MM,
+                                pad_layer_id=int(pdata.get("layerId", 1)),
                             )
                         )
 

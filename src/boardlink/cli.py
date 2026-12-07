@@ -25,6 +25,14 @@ def _cmd_doctor() -> int:
     return 0
 
 
+def _cmd_dump(args: argparse.Namespace) -> int:
+    """Dump all detected connectors (pins, nets, layer, rotation, coordinates) as clean JSON."""
+    parsed = parse_eprj3(args.project)
+    board = parsed.to_board()
+    print(json.dumps(board.to_dict(), ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_inspect(args: argparse.Namespace) -> int:
     """Deterministically inspect an `.eprj3` project's components, connectors, and nets."""
     board = parse_eprj3(args.project)
@@ -92,6 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("doctor", help="检查本地 Python 与嘉立创 EDA CLI 环境状态")
 
+    p_dump = sub.add_parser(
+        "dump", help="输出 .eprj3 工程所有接插件及其引脚、网络名、层别和坐标的纯净 JSON"
+    )
+    p_dump.add_argument("project", help=".eprj3 工程目录路径或 .eprj3 清单文件路径")
+
     p_inspect = sub.add_parser(
         "inspect", help="确定性解析 .eprj3 工程的接插件封装、焊盘坐标、网络与局部子电路"
     )
@@ -116,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return _cmd_doctor()
+    if args.command == "dump":
+        return _cmd_dump(args)
     if args.command == "inspect":
         return _cmd_inspect(args)
     parser.print_help()
