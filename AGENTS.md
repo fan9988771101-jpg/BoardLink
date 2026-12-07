@@ -22,14 +22,12 @@
 
 ## 4. 标准 Commit Message
 
-- 统一采用 **`type(scope): 简明中文说明`** 格式，一句话说清改了什么：
+- 统一采用 **`type(scope): 简明中文说明`** 格式，提交类型精简统一使用 **`feat`** / **`test`** / **`docs`** 三类即可，一句话说清改了什么：
   - `docs(schema): 记录真实 eprj3 字段与 CLI 能力`
   - `docs(rules): 新增全局 Git 开发与提交规范`
   - `feat(parser): 实现接插件解析器`
   - `feat(geometry): 实现双排针面对面刚体投影映射`
   - `test(parser): 补充真实样本解析单元测试`
-  - `fix(cli): 修复路径解析异常`
-  - `chore(ci): 更新测试环境配置`
 
 ## 5. 里程碑同步打勾
 
