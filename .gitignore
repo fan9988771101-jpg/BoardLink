@@ -14,10 +14,20 @@ venv/
 coverage.xml
 htmlcov/
 
-# Environment & Secrets (NEVER commit API keys)
+# Environment & Secrets (NEVER commit API keys or credentials)
 .env
 .env.*
 !.env.example
+*.key
+*.pem
+*secret*
+*api_key*
+*apikey*
+config.local.*
+*.local.json
+*.local.yaml
+*.local.yml
+*.local.toml
 
 # Local outputs & EDA scratch files
 outputs/
