@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
+from boardlink import cli
 from boardlink.models import DefectCategory, PinPair, Severity, Verdict
 from boardlink.rules import (
     check_electrical_mating,
@@ -138,6 +144,227 @@ class TestDeterministicElectricalRules(unittest.TestCase):
         self.assertEqual(classify_uart_direction("TX_EN"), None)
         self.assertEqual(classify_uart_direction("UART2_TXD"), "TX")
         self.assertEqual(classify_uart_direction("DEBUG_RX"), "RX")
+
+
+def _rec(header: dict, data: dict | None = None) -> str:
+    h = json.dumps(header, separators=(",", ":"), ensure_ascii=False)
+    if data is None:
+        return f"{h}|||\n"
+    d = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    return f"{h}||{d}|\n"
+
+
+def _make_demo_eprj3(
+    root: Path,
+    *,
+    name: str,
+    refdes: str,
+    nets: dict[str, str],
+    pitch_mil: float = 100.0,
+) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "sch" / "Schematic1").mkdir(parents=True, exist_ok=True)
+    (root / "pcb").mkdir(parents=True, exist_ok=True)
+    manifest = {"name": name, "format": "folder", "profile": {"schematics": {}, "pcbs": {}}}
+    (root / f"{name}.eprj3").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    sch_lines = [
+        _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SCH_PAGE", "uuid": "page_1"}),
+        _rec(
+            {"type": "COMPONENT", "ticket": 2, "id": "c_j"},
+            {"x": 100, "y": 100, "rotation": 0, "attrs": {"DeviceName": json.dumps({"name": "HDR-2x5"})}},
+        ),
+        _rec({"type": "ATTR", "ticket": 3, "id": "a_j"}, {"parentId": "c_j", "key": "Designator", "value": refdes}),
+    ]
+    (root / "sch" / "Schematic1" / "P1.esch2").write_text("".join(sch_lines), encoding="utf-8")
+
+    pin_count = len(nets)
+    rows = pin_count // 2
+    half_x = pitch_mil / 2.0
+    pcb_lines = [
+        _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "FOOTPRINT", "uuid": "fp_hdr"}),
+        _rec({"type": "META", "ticket": 2, "id": "META"}, {"title": f"HDR-2x{rows}-P{pitch_mil}mil"}),
+    ]
+    ticket = 3
+    for idx in range(pin_count):
+        row = idx // 2
+        col = idx % 2
+        lx = -half_x if col == 0 else half_x
+        ly = ((rows - 1) / 2.0 - row) * pitch_mil
+        pin_num = str(idx + 1)
+        pcb_lines.append(
+            _rec(
+                {"type": "PAD", "ticket": ticket, "id": f"pad_{pin_num}"},
+                {"num": pin_num, "centerX": lx, "centerY": ly, "layerId": 12},
+            )
+        )
+        ticket += 1
+
+    pcb_lines.extend(
+        [
+            _rec({"type": "DOCHEAD", "ticket": ticket}, {"docType": "PCB", "uuid": "pcb_1"}),
+            _rec(
+                {"type": "COMPONENT", "ticket": ticket + 1, "id": "pc_j"},
+                {"layerId": 1, "x": 1000, "y": 1000, "angle": 0, "attrs": {}},
+            ),
+            _rec(
+                {"type": "ATTR", "ticket": ticket + 2, "id": "pa_d"},
+                {"parentId": "pc_j", "key": "Designator", "value": refdes},
+            ),
+            _rec(
+                {"type": "ATTR", "ticket": ticket + 3, "id": "pa_f"},
+                {"parentId": "pc_j", "key": "Footprint", "value": "fp_hdr"},
+            ),
+        ]
+    )
+    ticket += 4
+    for idx in range(pin_count):
+        pin_num = str(idx + 1)
+        pcb_lines.append(
+            _rec(
+                {
+                    "type": "PAD_NET",
+                    "ticket": ticket,
+                    "id": json.dumps(["PAD_NET", "pc_j", pin_num, f"pad_{pin_num}"]),
+                },
+                {"padNet": nets.get(pin_num, "")},
+            )
+        )
+        ticket += 1
+    (root / "pcb" / "PCB1.epcb2").write_text("".join(pcb_lines), encoding="utf-8")
+    return root
+
+
+class TestCliMateWithConfigAndElectricalRules(unittest.TestCase):
+    def test_cli_mate_single_and_multi_mating_json(self) -> None:
+        nets_a = {
+            "1": "3V3",
+            "2": "GND",
+            "3": "UART_TX",
+            "4": "UART_RX",
+            "5": "SPI_SCK",
+            "6": "SPI_MOSI",
+            "7": "SPI_MISO",
+            "8": "SPI_CS",
+            "9": "I2C_SCL",
+            "10": "I2C_SDA",
+        }
+        # Deliberately swap TX/RX order vs board_a on pins 3/4 to verify both PWRGND and UARTDIR
+        nets_b = {
+            "1": "3V3",
+            "2": "GND",
+            "3": "UART_RX",
+            "4": "UART_TX",
+            "5": "SPI_SCK",
+            "6": "SPI_MOSI",
+            "7": "SPI_MISO",
+            "8": "SPI_CS",
+            "9": "I2C_SCL",
+            "10": "I2C_SDA",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_demo_eprj3(root / "board_a_core", name="CoreBoard", refdes="J1", nets=nets_a)
+            _make_demo_eprj3(root / "board_b_base", name="BaseBoard", refdes="J2", nets=nets_b)
+            _make_demo_eprj3(
+                root / "board_b_2mm",
+                name="BaseBoard2mm",
+                refdes="J2",
+                nets=nets_b,
+                pitch_mil=2.0 / 0.0254,
+            )
+
+            single_cfg = root / "mating_single.json"
+            single_cfg.write_text(
+                json.dumps(
+                    {
+                        "connection_id": "conn_b2b",
+                        "board_a": "./board_a_core",
+                        "board_b": "./board_b_base",
+                        "board_a_ref": "J1",
+                        "board_b_ref": "J2",
+                        "mode": "b2b_face_to_face",
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            out1 = StringIO()
+            with patch("sys.stdout", out1):
+                rc1 = cli.main(["mate", "--mating", str(single_cfg)])
+            self.assertEqual(rc1, 0)
+            payload1 = json.loads(out1.getvalue())
+            self.assertEqual(payload1["connection_id"], "conn_b2b")
+            ids1 = {f["id"] for f in payload1["findings"]}
+            self.assertEqual(
+                ids1,
+                {
+                    "BL-ELEC-PWRGND-conn_b2b-1_2",
+                    "BL-ELEC-PWRGND-conn_b2b-2_1",
+                    "BL-ELEC-UARTDIR-conn_b2b-3_4",
+                    "BL-ELEC-UARTDIR-conn_b2b-4_3",
+                },
+            )
+            for f in payload1["findings"]:
+                self.assertEqual(f["verdict"], "DETERMINISTIC")
+
+            multi_cfg = root / "mating_multi.json"
+            multi_cfg.write_text(
+                json.dumps(
+                    {
+                        "case_name": "multi_case",
+                        "board_a": "./board_a_core",
+                        "board_b": "./board_b_base",
+                        "connections": [
+                            {
+                                "connection_id": "conn_1",
+                                "board_a_ref": "J1",
+                                "board_b_ref": "J2",
+                                "mode": "b2b_face_to_face",
+                            },
+                            {
+                                "connection_id": "conn_2",
+                                "board_b": "./board_b_2mm",
+                                "board_a_ref": "J1",
+                                "board_b_ref": "J2",
+                                "mode": "b2b_face_to_face",
+                            },
+                        ],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            out2 = StringIO()
+            with patch("sys.stdout", out2):
+                rc2 = cli.main(["mate", "--mating", str(multi_cfg)])
+            self.assertEqual(rc2, 0)
+            payload2 = json.loads(out2.getvalue())
+            self.assertEqual(payload2["case_name"], "multi_case")
+            self.assertEqual(payload2["connection_count"], 2)
+            self.assertEqual(len(payload2["connections"]), 2)
+            all_ids = {f["id"] for f in payload2["findings"]}
+            self.assertIn("BL-ELEC-PWRGND-conn_1-1_2", all_ids)
+            self.assertIn("BL-PHYS-PITCH-conn_2", all_ids)
+
+    def test_cli_mate_missing_args_or_invalid_config_returns_2(self) -> None:
+        err1 = StringIO()
+        with patch("sys.stderr", err1):
+            rc1 = cli.main(["mate"])
+        self.assertEqual(rc1, 2)
+        self.assertIn("--mating", err1.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_cfg = Path(tmp) / "bad.json"
+            bad_cfg.write_text('{"connections": []}', encoding="utf-8")
+            err2 = StringIO()
+            with patch("sys.stderr", err2):
+                rc2 = cli.main(["mate", "--mating", str(bad_cfg)])
+            self.assertEqual(rc2, 2)
+            self.assertIn("connections", err2.getvalue())
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
+from pathlib import Path
 from typing import Any
 
 from boardlink.models import (
@@ -98,11 +100,129 @@ class MatingResult:
         }
 
 
+@dataclass(frozen=True)
+class MatingEntry:
+    """Single resolved mating entry pairing two board paths with a `MatingSpec`."""
+
+    board_a: Path
+    board_b: Path
+    spec: MatingSpec
+
+
+@dataclass(frozen=True)
+class MatingConfig:
+    """Loaded `mating.json` configuration supporting single or multi-connection runs."""
+
+    source_path: Path
+    case_name: str
+    is_multi: bool
+    entries: list[MatingEntry]
+
+
+def _resolve_board_path(
+    *,
+    override_path: str | None,
+    entry_value: Any,
+    top_value: Any,
+    base_dir: Path,
+    field_name: str,
+) -> Path:
+    if override_path:
+        return Path(override_path).resolve()
+    raw_val = entry_value if entry_value not in (None, "") else top_value
+    if raw_val in (None, ""):
+        raise ValueError(f"mating 配置缺少 {field_name} 工程路径。")
+    path = Path(str(raw_val))
+    return path.resolve() if path.is_absolute() else (base_dir / path).resolve()
+
+
+def load_mating_config(
+    config_path: str | Path,
+    *,
+    board_a_override: str | None = None,
+    board_b_override: str | None = None,
+    pitch_tolerance_override: float | None = None,
+    pad_tolerance_override: float | None = None,
+) -> MatingConfig:
+    """Load single- or multi-connection `mating.json` into resolved `MatingConfig`."""
+    cfg_path = Path(config_path).resolve()
+    if not cfg_path.exists():
+        raise FileNotFoundError(f"未找到 mating 配置文件: {cfg_path}")
+
+    raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    base_dir = cfg_path.parent
+
+    if isinstance(raw, list):
+        is_multi = True
+        raw_items: list[Any] = raw
+        top_board_a = None
+        top_board_b = None
+        case_name = base_dir.name or cfg_path.stem
+    elif isinstance(raw, dict):
+        if "connections" in raw:
+            is_multi = True
+            conns = raw.get("connections")
+            if not isinstance(conns, list) or not conns:
+                raise ValueError("mating 配置中的 connections 必须是非空数组。")
+            raw_items = conns
+            top_board_a = raw.get("board_a")
+            top_board_b = raw.get("board_b")
+            case_name = str(raw.get("case_name") or base_dir.name or cfg_path.stem)
+        else:
+            is_multi = False
+            raw_items = [raw]
+            top_board_a = raw.get("board_a")
+            top_board_b = raw.get("board_b")
+            case_name = str(raw.get("case_name") or raw.get("connection_id") or cfg_path.stem)
+    else:
+        raise ValueError("mating 配置文件顶层必须是 JSON 对象或连接数组。")
+
+    if not raw_items:
+        raise ValueError("mating 配置文件至少需要包含一条连接定义。")
+
+    entries: list[MatingEntry] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            raise ValueError("connections 数组中的每条连接定义必须是 JSON 对象。")
+        spec_dict = dict(item)
+        if pitch_tolerance_override is not None:
+            spec_dict["pitch_tolerance_mm"] = pitch_tolerance_override
+        if pad_tolerance_override is not None:
+            spec_dict["pad_tolerance_mm"] = pad_tolerance_override
+
+        spec = MatingSpec.from_dict(spec_dict)
+        board_a = _resolve_board_path(
+            override_path=board_a_override,
+            entry_value=item.get("board_a"),
+            top_value=top_board_a,
+            base_dir=base_dir,
+            field_name="board_a",
+        )
+        board_b = _resolve_board_path(
+            override_path=board_b_override,
+            entry_value=item.get("board_b"),
+            top_value=top_board_b,
+            base_dir=base_dir,
+            field_name="board_b",
+        )
+        entries.append(MatingEntry(board_a=board_a, board_b=board_b, spec=spec))
+
+    return MatingConfig(
+        source_path=cfg_path,
+        case_name=case_name,
+        is_multi=is_multi,
+        entries=entries,
+    )
+
+
 __all__ = [
     "FpcCableType",
     "FpcContactSide",
+    "MatingConfig",
+    "MatingEntry",
     "MatingMode",
     "MatingResult",
     "MatingSpec",
     "UnmatchedPad",
+    "load_mating_config",
 ]

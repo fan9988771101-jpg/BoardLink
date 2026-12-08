@@ -85,6 +85,44 @@ class MatingSpec:
             "pad_tolerance_mm": self.pad_tolerance_mm,
         }
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> MatingSpec:
+        """Construct a `MatingSpec` from a JSON-compatible dictionary."""
+        if not isinstance(data, dict):
+            raise ValueError("连接定义必须为 JSON 对象。")
+
+        board_a_ref = str(data.get("board_a_ref") or "").strip()
+        board_b_ref = str(data.get("board_b_ref") or "").strip()
+        mode_raw = str(data.get("mode") or "").strip()
+        if not board_a_ref or not board_b_ref or not mode_raw:
+            raise ValueError("连接定义缺少必填字段: board_a_ref、board_b_ref 或 mode。")
+
+        connection_id = str(data.get("connection_id") or f"{board_a_ref}_{board_b_ref}").strip()
+        anchor_a = data.get("anchor_pin_a")
+        anchor_b = data.get("anchor_pin_b")
+        contact_a = data.get("contact_a")
+        contact_b = data.get("contact_b")
+        cable_type = data.get("cable_type")
+        rot_raw = data.get("rotation_offset_deg")
+        pitch_tol_raw = data.get("pitch_tolerance_mm")
+        pad_tol_raw = data.get("pad_tolerance_mm")
+
+        return cls(
+            connection_id=connection_id,
+            board_a_ref=board_a_ref,
+            board_b_ref=board_b_ref,
+            mode=MatingMode(mode_raw),
+            rotation_offset_deg=float(rot_raw) if rot_raw is not None else 0.0,
+            flip_axis=str(data.get("flip_axis") or "y"),
+            anchor_pin_a=str(anchor_a).strip() if anchor_a not in (None, "") else None,
+            anchor_pin_b=str(anchor_b).strip() if anchor_b not in (None, "") else None,
+            contact_a=FpcContactSide(str(contact_a)) if contact_a not in (None, "") else None,
+            contact_b=FpcContactSide(str(contact_b)) if contact_b not in (None, "") else None,
+            cable_type=FpcCableType(str(cable_type)) if cable_type not in (None, "") else None,
+            pitch_tolerance_mm=float(pitch_tol_raw) if pitch_tol_raw is not None else 0.03,
+            pad_tolerance_mm=float(pad_tol_raw) if pad_tol_raw is not None else 0.15,
+        )
+
 
 @dataclass(frozen=True)
 class PadGeometry:

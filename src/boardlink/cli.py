@@ -8,16 +8,19 @@ import platform
 import shutil
 import sys
 
+from pathlib import Path
+
 from boardlink import __version__
 from boardlink.geometry import (
     FpcCableType,
     FpcContactSide,
     MatingMode,
     MatingSpec,
+    load_mating_config,
     mate_boards,
 )
 from boardlink.parser import parse_eprj3
-from boardlink.rules import check_physical_mating
+from boardlink.rules import check_electrical_mating, check_physical_mating
 
 
 def _cmd_doctor() -> int:
@@ -95,39 +98,117 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_mating_entry(
+    board_a: object,
+    board_b: object,
+    spec: MatingSpec,
+    *,
+    include_context: bool,
+) -> tuple[dict[str, object], list[object]]:
+    mating = mate_boards(
+        board_a,
+        board_b,
+        spec,
+        include_context=include_context,
+    )
+    findings = check_physical_mating(mating) + check_electrical_mating(mating.pin_pairs)
+    entry_payload = mating.to_dict(include_context=include_context)
+    entry_payload["findings"] = [f.to_dict() for f in findings]
+    return entry_payload, list(findings)
+
+
 def _cmd_mate(args: argparse.Namespace) -> int:
-    """Run deterministic geometric mating and physical mismatch rules on two `.eprj3` boards."""
+    """Run deterministic geometric mating and physical/electrical rules on two `.eprj3` boards."""
     try:
-        board_a = parse_eprj3(args.board_a, require_pcb=True)
-        board_b = parse_eprj3(args.board_b, require_pcb=True)
-        spec = MatingSpec(
-            connection_id=args.connection_id or f"{args.ref_a}_{args.ref_b}",
-            board_a_ref=args.ref_a,
-            board_b_ref=args.ref_b,
-            mode=MatingMode(args.mode),
-            rotation_offset_deg=args.rotation_offset,
-            flip_axis=args.flip_axis,
-            anchor_pin_a=args.anchor_pin_a,
-            anchor_pin_b=args.anchor_pin_b,
-            contact_a=FpcContactSide(args.contact_a) if args.contact_a else None,
-            contact_b=FpcContactSide(args.contact_b) if args.contact_b else None,
-            cable_type=FpcCableType(args.cable_type) if args.cable_type else None,
-            pitch_tolerance_mm=args.pitch_tolerance,
-            pad_tolerance_mm=args.pad_tolerance,
-        )
-        mating = mate_boards(
-            board_a,
-            board_b,
-            spec,
-            include_context=args.include_context,
-        )
-    except (ValueError, KeyError, FileNotFoundError) as exc:
+        if args.mating:
+            config = load_mating_config(
+                args.mating,
+                board_a_override=args.board_a,
+                board_b_override=args.board_b,
+                pitch_tolerance_override=args.pitch_tolerance,
+                pad_tolerance_override=args.pad_tolerance,
+            )
+            board_cache: dict[Path, object] = {}
+
+            def _get_board(path: Path) -> object:
+                if path not in board_cache:
+                    board_cache[path] = parse_eprj3(path, require_pcb=True)
+                return board_cache[path]
+
+            if not config.is_multi and len(config.entries) == 1:
+                entry = config.entries[0]
+                payload, _ = _run_mating_entry(
+                    _get_board(entry.board_a),
+                    _get_board(entry.board_b),
+                    entry.spec,
+                    include_context=args.include_context,
+                )
+            else:
+                conn_payloads: list[dict[str, object]] = []
+                all_findings: list[dict[str, object]] = []
+                for entry in config.entries:
+                    entry_payload, findings = _run_mating_entry(
+                        _get_board(entry.board_a),
+                        _get_board(entry.board_b),
+                        entry.spec,
+                        include_context=args.include_context,
+                    )
+                    conn_payloads.append(entry_payload)
+                    all_findings.extend(f.to_dict() for f in findings)
+                payload = {
+                    "case_name": config.case_name,
+                    "mating_file": str(config.source_path),
+                    "connection_count": len(conn_payloads),
+                    "connections": conn_payloads,
+                    "findings": all_findings,
+                }
+        else:
+            missing = [
+                flag
+                for flag, val in (
+                    ("--board-a", args.board_a),
+                    ("--ref-a", args.ref_a),
+                    ("--board-b", args.board_b),
+                    ("--ref-b", args.ref_b),
+                    ("--mode", args.mode),
+                )
+                if not val
+            ]
+            if missing:
+                raise ValueError(
+                    f"未使用 --mating 时必须提供以下参数: {', '.join(missing)}"
+                )
+            board_a = parse_eprj3(args.board_a, require_pcb=True)
+            board_b = parse_eprj3(args.board_b, require_pcb=True)
+            spec = MatingSpec(
+                connection_id=args.connection_id or f"{args.ref_a}_{args.ref_b}",
+                board_a_ref=args.ref_a,
+                board_b_ref=args.ref_b,
+                mode=MatingMode(args.mode),
+                rotation_offset_deg=args.rotation_offset,
+                flip_axis=args.flip_axis,
+                anchor_pin_a=args.anchor_pin_a,
+                anchor_pin_b=args.anchor_pin_b,
+                contact_a=FpcContactSide(args.contact_a) if args.contact_a else None,
+                contact_b=FpcContactSide(args.contact_b) if args.contact_b else None,
+                cable_type=FpcCableType(args.cable_type) if args.cable_type else None,
+                pitch_tolerance_mm=(
+                    args.pitch_tolerance if args.pitch_tolerance is not None else 0.03
+                ),
+                pad_tolerance_mm=(
+                    args.pad_tolerance if args.pad_tolerance is not None else 0.15
+                ),
+            )
+            payload, _ = _run_mating_entry(
+                board_a,
+                board_b,
+                spec,
+                include_context=args.include_context,
+            )
+    except (ValueError, KeyError, FileNotFoundError, json.JSONDecodeError, OSError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 2
 
-    findings = check_physical_mating(mating)
-    payload = mating.to_dict(include_context=args.include_context)
-    payload["findings"] = [f.to_dict() for f in findings]
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
@@ -168,15 +249,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_mate = sub.add_parser(
-        "mate", help="执行双板接插件 3D 刚体/FPC 确定性几何映射与物理防呆预检"
+        "mate", help="执行双板接插件 3D 刚体/FPC 确定性几何映射与物理/电气防呆预检"
     )
-    p_mate.add_argument("--board-a", required=True, help="Board A 的 .eprj3 工程目录或清单路径")
-    p_mate.add_argument("--ref-a", required=True, help="Board A 目标接插件位号（如 J1）")
-    p_mate.add_argument("--board-b", required=True, help="Board B 的 .eprj3 工程目录或清单路径")
-    p_mate.add_argument("--ref-b", required=True, help="Board B 目标接插件位号（如 J2）")
+    p_mate.add_argument(
+        "--mating",
+        help="mating.json 配置文件路径（支持单个或多个连接定义，可与 --board-a/--board-b 覆盖联用）",
+    )
+    p_mate.add_argument("--board-a", help="Board A 的 .eprj3 工程目录或清单路径")
+    p_mate.add_argument("--ref-a", help="Board A 目标接插件位号（如 J1）")
+    p_mate.add_argument("--board-b", help="Board B 的 .eprj3 工程目录或清单路径")
+    p_mate.add_argument("--ref-b", help="Board B 目标接插件位号（如 J2）")
     p_mate.add_argument(
         "--mode",
-        required=True,
         choices=[m.value for m in MatingMode],
         help="物理对接模式",
     )
@@ -213,13 +297,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_mate.add_argument(
         "--pitch-tolerance",
         type=float,
-        default=0.03,
+        default=None,
         help="Pitch 物理匹配容差（mm，默认 0.03）",
     )
     p_mate.add_argument(
         "--pad-tolerance",
         type=float,
-        default=0.15,
+        default=None,
         help="刚体对齐焊盘距离容差（mm，默认 0.15）",
     )
     p_mate.add_argument(

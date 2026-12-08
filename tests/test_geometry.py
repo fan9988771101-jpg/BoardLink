@@ -643,7 +643,15 @@ class TestGeometryAndPhysicalRules(unittest.TestCase):
             self.assertEqual(len(payload["pin_pairs"]), 10)
             self.assertEqual(payload["pin_pairs"][0]["board_a_pin"], "1")
             self.assertEqual(payload["pin_pairs"][0]["board_b_pin"], "2")
-            self.assertEqual(payload["findings"], [])
+            finding_ids = {f["id"] for f in payload["findings"]}
+            self.assertEqual(
+                finding_ids,
+                {"BL-ELEC-PWRGND-J1_J2-1_2", "BL-ELEC-PWRGND-J1_J2-2_1"},
+            )
+            for f in payload["findings"]:
+                self.assertEqual(f["category"], "power_conflict")
+                self.assertEqual(f["severity"], "CRITICAL")
+                self.assertEqual(f["verdict"], "DETERMINISTIC")
 
             out_buf2 = StringIO()
             with patch("sys.stdout", out_buf2):
