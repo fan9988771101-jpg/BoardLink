@@ -213,14 +213,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_mate.add_argument(
         "--pitch-tolerance",
         type=float,
-        default=0.05,
-        help="Pitch 物理匹配容差（mm，默认 0.05）",
+        default=0.03,
+        help="Pitch 物理匹配容差（mm，默认 0.03）",
     )
     p_mate.add_argument(
         "--pad-tolerance",
         type=float,
-        default=0.25,
-        help="刚体对齐焊盘距离容差（mm，默认 0.25）",
+        default=0.15,
+        help="刚体对齐焊盘距离容差（mm，默认 0.15）",
     )
     p_mate.add_argument(
         "--include-context",

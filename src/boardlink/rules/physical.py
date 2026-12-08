@@ -67,7 +67,7 @@ def check_physical_mating(mating: MatingResult) -> list[Finding]:
             )
         )
 
-    # 2. Pitch consistency (±0.05 mm default)
+    # 2. Pitch consistency (±0.03 mm default)
     if mating.pitch_a_mm is not None and mating.pitch_b_mm is not None:
         pitch_diff = abs(mating.pitch_a_mm - mating.pitch_b_mm)
         if pitch_diff > spec.pitch_tolerance_mm + 1e-9:
@@ -131,7 +131,7 @@ def check_physical_mating(mating: MatingResult) -> list[Finding]:
                     evidence=" ".join(evidence_parts),
                     recommendation=(
                         "检查双板接插件相对旋转角度（rotation_offset_deg）、封装行列拓扑及基准定位脚，"
-                        "确认空间投影后所有信号焊盘落在 ±0.25 mm 容差内。"
+                        f"确认空间投影后所有信号焊盘落在 ±{spec.pad_tolerance_mm:.2f} mm 容差内。"
                     ),
                     verdict=Verdict.DETERMINISTIC,
                     sources=[_SOURCE_TAG],

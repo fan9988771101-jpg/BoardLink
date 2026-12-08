@@ -65,8 +65,8 @@ class MatingSpec:
     contact_a: FpcContactSide | None = None
     contact_b: FpcContactSide | None = None
     cable_type: FpcCableType | None = None
-    pitch_tolerance_mm: float = 0.05
-    pad_tolerance_mm: float = 0.25
+    pitch_tolerance_mm: float = 0.03
+    pad_tolerance_mm: float = 0.15
 
     def to_dict(self) -> dict[str, Any]:
         return {

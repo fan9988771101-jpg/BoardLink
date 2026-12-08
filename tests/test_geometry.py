@@ -454,7 +454,7 @@ class TestGeometryAndPhysicalRules(unittest.TestCase):
         findings_cnt = check_physical_mating(res_cnt)
         self.assertIn("BL-PHYS-PINCOUNT-c_cnt", {f.id for f in findings_cnt})
 
-        # 3. Pitch within ±0.05 mm tolerance (1.01mm vs 1.00mm) must NOT trigger Pitch finding
+        # 3. Pitch within ±0.03 mm tolerance (1.01mm vs 1.00mm) must NOT trigger Pitch finding
         pads_101 = _make_1d_fpc_pads(pin_count=6, pitch_mm=1.01)
         pads_100 = _make_1d_fpc_pads(pin_count=6, pitch_mm=1.00)
         res_tol = mate_connectors(
@@ -481,6 +481,46 @@ class TestGeometryAndPhysicalRules(unittest.TestCase):
         )
         findings_rot = check_physical_mating(res_rot)
         self.assertIn("BL-PHYS-ALIGN-c_rot", {f.id for f in findings_rot})
+
+    def test_pitch_tolerance_boundary_254_vs_250_and_101_vs_100(self) -> None:
+        default_spec = MatingSpec(
+            connection_id="pitch_boundary",
+            board_a_ref="J1",
+            board_b_ref="J2",
+            mode=MatingMode.B2B_SAME_ORIENTATION,
+        )
+        self.assertAlmostEqual(default_spec.pitch_tolerance_mm, 0.03)
+        self.assertAlmostEqual(default_spec.pad_tolerance_mm, 0.15)
+
+        # 2.54 mm vs 2.50 mm (delta 0.04 mm > 0.03 mm) MUST be intercepted
+        pads_254 = _make_1d_fpc_pads(pin_count=6, pitch_mm=2.54)
+        pads_250 = _make_1d_fpc_pads(pin_count=6, pitch_mm=2.50)
+        res_254_250 = mate_connectors(
+            ConnectorSpec("A", "J1", "HDR-1x6-2.54", LayerSide.TOP, 0.0, 2.54, pads_254),
+            ConnectorSpec("B", "J2", "HDR-1x6-2.50", LayerSide.TOP, 0.0, 2.50, pads_250),
+            default_spec,
+        )
+        findings_254_250 = check_physical_mating(res_254_250)
+        pitch_findings = [f for f in findings_254_250 if f.id == "BL-PHYS-PITCH-pitch_boundary"]
+        self.assertEqual(len(pitch_findings), 1)
+        self.assertEqual(pitch_findings[0].category, DefectCategory.PHYSICAL_MISMATCH)
+        self.assertEqual(pitch_findings[0].severity, Severity.CRITICAL)
+        self.assertEqual(pitch_findings[0].verdict, Verdict.DETERMINISTIC)
+
+        # 1.01 mm vs 1.00 mm (delta 0.01 mm <= 0.03 mm) MUST pass without findings
+        pads_101 = _make_1d_fpc_pads(pin_count=6, pitch_mm=1.01)
+        pads_100 = _make_1d_fpc_pads(pin_count=6, pitch_mm=1.00)
+        res_101_100 = mate_connectors(
+            ConnectorSpec("A", "J1", "CONN-1.01", LayerSide.TOP, 0.0, 1.01, pads_101),
+            ConnectorSpec("B", "J2", "CONN-1.00", LayerSide.TOP, 0.0, 1.00, pads_100),
+            MatingSpec(
+                connection_id="pitch_pass",
+                board_a_ref="J1",
+                board_b_ref="J2",
+                mode=MatingMode.B2B_SAME_ORIENTATION,
+            ),
+        )
+        self.assertEqual(check_physical_mating(res_101_100), [])
 
     def test_missing_epcb2_or_pad_net_raises_clear_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
