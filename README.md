@@ -80,7 +80,7 @@ BoardLink/
 - [x] **M1 · `.eprj3` 实测解剖与确定性解析层**：基于 `lceda-pro v4.1.126` 权威 `doc format` 实测校准 `.esch2`/`.epcb2` 记录流与墓碑回放，实现 `boardlink.parser` 与 `boardlink inspect` 命令，并在真实 `.eprj3` 工程上实测通过。
 - [x] **M2 · 刚体几何投影与 FPC 映射引擎**：实现板对板直插与 FPC 排线的 100% 确定性 Pin-to-Pin 映射及单元测试。
 - [x] **M3 · 3 组真实双板 `.eprj3` 测试案例与单工程多板解析**：补齐单工程多板抽取与面对面异层刚体校准，归档 Case 1 ~ Case 3 真实 `.eprj3` 工程，冻结 `mating.json`/`expected.json` 基准并完成端到端回归测试。
-- [ ] **M4 · 主审 + 独立盲审引擎与多模型兼容评测**：打通 Google Gemini、DeepSeek 及更多主流模型厂商统一基准测试。
+- [x] **M4 · 主审 + 独立盲审引擎与多模型兼容评测**：完成局部子电路提取、隔离盲审打包（`boardlink prepare`）、多模型投票裁决器（`boardlink adjudicate`）、自动盲审适配器（`boardlink review`）与正式 `SKILL.md`；在 Case 3 上完成双 Harness（Antigravity + DeepSeek Harness）× 三模型（Gemini + Claude + DeepSeek）实盘盲审与 3/3 多数决归档（`cases/case3_mixed_signal/sample_audit_report.md`）。
 - [ ] **M5 · `lceda-pro` CLI 工程标注写回与演示视频**：完成缺陷自动写回、修复复验闭环与全流程复现验证。
 
 ---
