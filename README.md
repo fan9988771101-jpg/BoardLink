@@ -140,6 +140,25 @@ pytest -v
 
 ---
 
+## 跨模型与跨宿主兼容性
+
+BoardLink 采用**“确定性本地引擎 + 标准化 `SKILL.md` 规范”**的解耦架构：底层 `.eprj3`/`.esch2`/`.epcb2` 解析、自动配对、3D 几何投影、局部子电路提取及 `lceda-pro` 原地写回均由本地 Python 工具链确定性完成，不绑定任何单一厂商 SDK。大模型仅需读取 `SKILL.md`、调用 3 条标准 CLI 命令并基于结构化局部拓扑进行语义推理。
+
+### 1. 大模型适配范围
+
+| 模型梯队 | 代表模型 | 兼容状态 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **主流旗舰模型（推荐）** | Gemini Pro、Claude、DeepSeek（V3/R1）、GPT-4o / o3 | **完整支持（实测零误报）** | 已通过 Gemini / Claude / DeepSeek 跨模型基准盲审，稳定命中跨压域与总线漏上拉且零误报 |
+| **轻量 / 本地开源模型** | 各家 Flash / Mini 版本、本地 32B~70B 模型 | **基本可用** | 局部拓扑切片大幅降低了推理难度，偶发 JSON 字段格式抖动 |
+| **极小模型（< 8B）** | 7B/8B 以下本地模型、无工具调用模型 | **不推荐** | 多步 CLI 调用与格式遵循稳定性不足 |
+
+### 2. Agent 宿主（Harness）支持
+
+* **开箱即用**：仓库同时提供根目录 `SKILL.md` 与标准路径 `skills/boardlink-audit/SKILL.md`，原生兼容 **Antigravity（反重力）、DeepSeek Harness（DSH）、Claude Code、Cursor、Windsurf、Cline / OpenCode** 等支持“本地文件读取 + 终端命令执行”的 Agent 宿主。
+* **运行前提**：需运行在已安装 **嘉立创 EDA 专业版（`lceda-pro`）** 与 **Python 3.10+** 的本地环境中。纯网页版对话窗口因无法访问本地文件系统与 EDA 客户端，不支持直接运行完整闭环（仅可手动粘贴 `primary_input.json` 进行纯文本语义审查）。
+
+---
+
 ## Case 1 ~ Case 4 实测数据总表
 
 | 案例 | 物理接口与对接场景 | 免配置自动配对 (`--project`) 与预检 | 语义审查与裁决 (`adjudicate`) | CLI 真实写回与校验 (`writeback` + `format validate`) |
