@@ -15,7 +15,7 @@ from boardlink.geometry.spec import (
     MatingSpec,
     UnmatchedPad,
 )
-from boardlink.models import ConnectorSpec, PadGeometry, PinPair
+from boardlink.models import ConnectorSpec, LayerSide, PadGeometry, PinPair
 
 _DUMMY_PENALTY = 1_000_000.0
 _PIN_SPLIT_RE = re.compile(r"^([A-Za-z_]*?)(\d+)$")
@@ -121,6 +121,8 @@ def _project_b2b_pads(
     pads_a: Sequence[PadGeometry],
     pads_b: Sequence[PadGeometry],
     spec: MatingSpec,
+    layer_a: LayerSide | None = None,
+    layer_b: LayerSide | None = None,
 ) -> list[tuple[float, float]]:
     """Project Board A signal pads into Board B's coordinate frame."""
     if not pads_a or not pads_b:
@@ -131,6 +133,12 @@ def _project_b2b_pads(
     if flip_axis not in ("x", "y"):
         raise ValueError(f"Unsupported flip_axis {spec.flip_axis!r}; expected 'x' or 'y'.")
 
+    eff_a = layer_a or pads_a[0].layer
+    eff_b = layer_b or pads_b[0].layer
+    # When both connectors are on the same side (e.g. TOP <-> TOP), Board A must flip upside down
+    # to mate face-to-face; when on opposite sides (BOTTOM <-> TOP), they already face each other.
+    needs_flip = spec.mode == MatingMode.B2B_FACE_TO_FACE and eff_a == eff_b
+
     rad = math.radians(spec.rotation_offset_deg)
     cos_a = math.cos(rad)
     sin_a = math.sin(rad)
@@ -139,7 +147,7 @@ def _project_b2b_pads(
     for pad in pads_a:
         dx = pad.x_mm - ox_a
         dy = pad.y_mm - oy_a
-        if spec.mode == MatingMode.B2B_FACE_TO_FACE:
+        if needs_flip:
             if flip_axis == "y":
                 fx, fy = -dx, dy
             else:
@@ -198,6 +206,8 @@ def _mate_b2b(
     pads_b: list[PadGeometry],
     context_a_fn: Callable[[str], dict[str, Any]] | None,
     context_b_fn: Callable[[str], dict[str, Any]] | None,
+    layer_a: LayerSide | None = None,
+    layer_b: LayerSide | None = None,
 ) -> tuple[list[PinPair], list[UnmatchedPad], list[UnmatchedPad], list[str]]:
     if not pads_a or not pads_b:
         warnings = [
@@ -213,7 +223,7 @@ def _mate_b2b(
         ]
         return [], unmatched_a, unmatched_b, warnings
 
-    proj_a = _project_b2b_pads(pads_a, pads_b, spec)
+    proj_a = _project_b2b_pads(pads_a, pads_b, spec, layer_a=layer_a, layer_b=layer_b)
     m = len(pads_a)
     n = len(pads_b)
     k = max(m, n)
@@ -407,7 +417,13 @@ def mate_connectors(
 
     if spec.mode in (MatingMode.B2B_FACE_TO_FACE, MatingMode.B2B_SAME_ORIENTATION):
         pairs, unmatched_a, unmatched_b, warnings = _mate_b2b(
-            spec, signal_a, signal_b, context_a_fn, context_b_fn
+            spec,
+            signal_a,
+            signal_b,
+            context_a_fn,
+            context_b_fn,
+            layer_a=conn_a.layer,
+            layer_b=conn_b.layer,
         )
         fpc_reversed = None
     elif spec.mode == MatingMode.FPC:

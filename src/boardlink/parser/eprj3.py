@@ -682,16 +682,154 @@ def _build_net_index(components: dict[str, ComponentRecord]) -> dict[str, list[N
     return nets
 
 
-def parse_eprj3(project_path: str | Path, *, require_pcb: bool = False) -> ParsedBoard:
+def list_eprj3_boards(project_path: str | Path) -> list[str]:
+    """Return sorted sub-board titles defined in an `.eprj3` manifest's `profile.boards`."""
+    _project_root, manifest_path = _resolve_project_paths(project_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    profile = manifest.get("profile") or {}
+    boards = profile.get("boards") or {}
+    if not isinstance(boards, dict) or not boards:
+        return []
+
+    items: list[tuple[int, str]] = []
+    for entry in boards.values():
+        if not isinstance(entry, dict):
+            continue
+        title = _as_str(entry.get("title"))
+        if not title:
+            continue
+        z_raw = entry.get("zIndex")
+        z_idx = int(z_raw) if isinstance(z_raw, (int, float)) else 0
+        items.append((z_idx, title))
+
+    items.sort(key=lambda item: (item[0], item[1]))
+    return [title for _z, title in items]
+
+
+def _resolve_board_files(
+    project_root: Path,
+    manifest: dict[str, Any],
+    board_name: str,
+) -> tuple[str, list[Path], list[Path]]:
+    """Resolve schematic and PCB files belonging to a named sub-board inside one `.eprj3`."""
+    project_name = str(manifest.get("name") or project_root.name)
+    profile = manifest.get("profile") or {}
+    boards = profile.get("boards") or {}
+    if not isinstance(boards, dict) or not boards:
+        raise ValueError(f"工程 '{project_name}' 中未定义多子板信息 (profile.boards)。")
+
+    target = board_name.strip()
+    matched: list[tuple[str, str]] = []
+    available: list[str] = []
+
+    for key, entry in boards.items():
+        if not isinstance(entry, dict):
+            continue
+        buuid = _as_str(entry.get("uuid")) or _as_str(key)
+        title = _as_str(entry.get("title")) or buuid
+        available.append(title)
+        if target in (title, buuid, _as_str(key)):
+            matched.append((buuid, title))
+
+    if not matched:
+        lowered = target.lower()
+        for key, entry in boards.items():
+            if not isinstance(entry, dict):
+                continue
+            buuid = _as_str(entry.get("uuid")) or _as_str(key)
+            title = _as_str(entry.get("title")) or buuid
+            if title.lower() == lowered:
+                matched.append((buuid, title))
+
+    if not matched:
+        raise ValueError(
+            f"工程 '{project_name}' 中未找到名为 {board_name!r} 的子板。"
+            f"可用子板: {', '.join(available) or '无'}"
+        )
+    if len(matched) > 1:
+        raise ValueError(
+            f"工程 '{project_name}' 中存在多个匹配 {board_name!r} 的子板: "
+            f"{', '.join(t for _, t in matched)}"
+        )
+
+    target_uuid, target_title = matched[0]
+
+    sch_files: list[Path] = []
+    seen_sch: set[Path] = set()
+    schematics = profile.get("schematics") or {}
+    if isinstance(schematics, dict):
+        for s_entry in schematics.values():
+            if not isinstance(s_entry, dict):
+                continue
+            if _as_str(s_entry.get("board")) != target_uuid:
+                continue
+            sch_name = _as_str(s_entry.get("name"))
+            if not sch_name:
+                continue
+            sch_subdir = project_root / "sch" / sch_name
+            if sch_subdir.is_dir():
+                for sf in sorted(sch_subdir.rglob("*.esch2")):
+                    if sf not in seen_sch:
+                        seen_sch.add(sf)
+                        sch_files.append(sf)
+
+    pcb_files: list[Path] = []
+    seen_pcb: set[Path] = set()
+    pcb_dir = project_root / "pcb"
+    pcbs = profile.get("pcbs") or {}
+    target_pcb_uuids: set[str] = set()
+    if isinstance(pcbs, dict) and pcb_dir.exists():
+        for p_key, p_entry in pcbs.items():
+            if not isinstance(p_entry, dict):
+                continue
+            if _as_str(p_entry.get("board")) != target_uuid:
+                continue
+            puuid = _as_str(p_entry.get("uuid")) or _as_str(p_key)
+            if puuid:
+                target_pcb_uuids.add(puuid)
+            pcb_title = _as_str(p_entry.get("title"))
+            if pcb_title:
+                candidate = pcb_dir / f"{pcb_title}.epcb2"
+                if candidate.is_file() and candidate not in seen_pcb:
+                    seen_pcb.add(candidate)
+                    pcb_files.append(candidate)
+
+        if not pcb_files and target_pcb_uuids:
+            for pf in sorted(pcb_dir.rglob("*.epcb2")):
+                if pf in seen_pcb:
+                    continue
+                for blk in parse_record_stream(pf):
+                    if blk.doc_type == "PCB" and (
+                        blk.uuid in target_pcb_uuids
+                        or _as_str(blk.meta.get("board")) == target_uuid
+                    ):
+                        seen_pcb.add(pf)
+                        pcb_files.append(pf)
+                        break
+
+    return target_title, sch_files, pcb_files
+
+
+def parse_eprj3(
+    project_path: str | Path,
+    *,
+    board_name: str | None = None,
+    require_pcb: bool = False,
+) -> ParsedBoard:
     """Deterministically parse a JLCEDA / EasyEDA Pro `.eprj3` folder project."""
     project_root, manifest_path = _resolve_project_paths(project_path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    board_name = str(manifest.get("name") or project_root.name)
 
-    sch_dir = project_root / "sch"
-    pcb_dir = project_root / "pcb"
-    sch_files = sorted(sch_dir.rglob("*.esch2")) if sch_dir.exists() else []
-    pcb_files = sorted(pcb_dir.rglob("*.epcb2")) if pcb_dir.exists() else []
+    if board_name is not None and board_name.strip():
+        resolved_name, sch_files, pcb_files = _resolve_board_files(
+            project_root, manifest, board_name
+        )
+    else:
+        resolved_name = str(manifest.get("name") or project_root.name)
+        sch_dir = project_root / "sch"
+        pcb_dir = project_root / "pcb"
+        sch_files = sorted(sch_dir.rglob("*.esch2")) if sch_dir.exists() else []
+        pcb_files = sorted(pcb_dir.rglob("*.epcb2")) if pcb_dir.exists() else []
 
     components: dict[str, ComponentRecord] = {}
     _parse_schematics(sch_files, components)
@@ -699,7 +837,7 @@ def parse_eprj3(project_path: str | Path, *, require_pcb: bool = False) -> Parse
     nets = _build_net_index(components)
 
     board = ParsedBoard(
-        name=board_name,
+        name=resolved_name,
         project_root=project_root,
         manifest_path=manifest_path,
         schematic_files=sch_files,

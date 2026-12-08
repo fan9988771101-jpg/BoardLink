@@ -102,11 +102,13 @@ class MatingResult:
 
 @dataclass(frozen=True)
 class MatingEntry:
-    """Single resolved mating entry pairing two board paths with a `MatingSpec`."""
+    """Single resolved mating entry pairing two board paths (and optional sub-board names) with a `MatingSpec`."""
 
     board_a: Path
     board_b: Path
     spec: MatingSpec
+    board_a_name: str | None = None
+    board_b_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,16 +126,36 @@ def _resolve_board_path(
     override_path: str | None,
     entry_value: Any,
     top_value: Any,
+    entry_project: Any,
+    top_project: Any,
     base_dir: Path,
     field_name: str,
 ) -> Path:
     if override_path:
         return Path(override_path).resolve()
-    raw_val = entry_value if entry_value not in (None, "") else top_value
+    raw_val = next(
+        (v for v in (entry_value, top_value, entry_project, top_project) if v not in (None, "")),
+        None,
+    )
     if raw_val in (None, ""):
         raise ValueError(f"mating 配置缺少 {field_name} 工程路径。")
     path = Path(str(raw_val))
     return path.resolve() if path.is_absolute() else (base_dir / path).resolve()
+
+
+def _resolve_board_name(
+    *,
+    override_name: str | None,
+    entry_value: Any,
+    top_value: Any,
+) -> str | None:
+    if override_name is not None and override_name.strip():
+        return override_name.strip()
+    raw_val = entry_value if entry_value not in (None, "") else top_value
+    if raw_val in (None, ""):
+        return None
+    text = str(raw_val).strip()
+    return text or None
 
 
 def load_mating_config(
@@ -141,6 +163,8 @@ def load_mating_config(
     *,
     board_a_override: str | None = None,
     board_b_override: str | None = None,
+    board_a_name_override: str | None = None,
+    board_b_name_override: str | None = None,
     pitch_tolerance_override: float | None = None,
     pad_tolerance_override: float | None = None,
 ) -> MatingConfig:
@@ -157,6 +181,9 @@ def load_mating_config(
         raw_items: list[Any] = raw
         top_board_a = None
         top_board_b = None
+        top_project = None
+        top_board_a_name = None
+        top_board_b_name = None
         case_name = base_dir.name or cfg_path.stem
     elif isinstance(raw, dict):
         if "connections" in raw:
@@ -167,12 +194,18 @@ def load_mating_config(
             raw_items = conns
             top_board_a = raw.get("board_a")
             top_board_b = raw.get("board_b")
+            top_project = raw.get("project")
+            top_board_a_name = raw.get("board_a_name")
+            top_board_b_name = raw.get("board_b_name")
             case_name = str(raw.get("case_name") or base_dir.name or cfg_path.stem)
         else:
             is_multi = False
             raw_items = [raw]
             top_board_a = raw.get("board_a")
             top_board_b = raw.get("board_b")
+            top_project = raw.get("project")
+            top_board_a_name = raw.get("board_a_name")
+            top_board_b_name = raw.get("board_b_name")
             case_name = str(raw.get("case_name") or raw.get("connection_id") or cfg_path.stem)
     else:
         raise ValueError("mating 配置文件顶层必须是 JSON 对象或连接数组。")
@@ -184,7 +217,22 @@ def load_mating_config(
     for item in raw_items:
         if not isinstance(item, dict):
             raise ValueError("connections 数组中的每条连接定义必须是 JSON 对象。")
+        board_a_name = _resolve_board_name(
+            override_name=board_a_name_override,
+            entry_value=item.get("board_a_name"),
+            top_value=top_board_a_name,
+        )
+        board_b_name = _resolve_board_name(
+            override_name=board_b_name_override,
+            entry_value=item.get("board_b_name"),
+            top_value=top_board_b_name,
+        )
+
         spec_dict = dict(item)
+        if board_a_name is not None:
+            spec_dict["board_a_name"] = board_a_name
+        if board_b_name is not None:
+            spec_dict["board_b_name"] = board_b_name
         if pitch_tolerance_override is not None:
             spec_dict["pitch_tolerance_mm"] = pitch_tolerance_override
         if pad_tolerance_override is not None:
@@ -195,6 +243,8 @@ def load_mating_config(
             override_path=board_a_override,
             entry_value=item.get("board_a"),
             top_value=top_board_a,
+            entry_project=item.get("project"),
+            top_project=top_project,
             base_dir=base_dir,
             field_name="board_a",
         )
@@ -202,10 +252,20 @@ def load_mating_config(
             override_path=board_b_override,
             entry_value=item.get("board_b"),
             top_value=top_board_b,
+            entry_project=item.get("project"),
+            top_project=top_project,
             base_dir=base_dir,
             field_name="board_b",
         )
-        entries.append(MatingEntry(board_a=board_a, board_b=board_b, spec=spec))
+        entries.append(
+            MatingEntry(
+                board_a=board_a,
+                board_b=board_b,
+                spec=spec,
+                board_a_name=board_a_name,
+                board_b_name=board_b_name,
+            )
+        )
 
     return MatingConfig(
         source_path=cfg_path,

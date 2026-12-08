@@ -6,6 +6,7 @@ from boardlink.parser.eprj3 import (
     NetEndpoint,
     ParsedBoard,
     SymbolPinInfo,
+    list_eprj3_boards,
     parse_eprj3,
 )
 from boardlink.parser.stream import DocumentBlock, parse_record_line, parse_record_stream
@@ -17,6 +18,7 @@ __all__ = [
     "NetEndpoint",
     "ParsedBoard",
     "SymbolPinInfo",
+    "list_eprj3_boards",
     "parse_eprj3",
     "parse_record_line",
     "parse_record_stream",

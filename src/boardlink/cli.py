@@ -38,7 +38,7 @@ def _cmd_doctor() -> int:
 
 def _cmd_dump(args: argparse.Namespace) -> int:
     """Dump all detected connectors (pins, nets, layer, rotation, coordinates) as clean JSON."""
-    parsed = parse_eprj3(args.project)
+    parsed = parse_eprj3(args.project, board_name=args.board)
     board = parsed.to_board()
     print(json.dumps(board.to_dict(), ensure_ascii=False, indent=2))
     return 0
@@ -46,7 +46,7 @@ def _cmd_dump(args: argparse.Namespace) -> int:
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
     """Deterministically inspect an `.eprj3` project's components, connectors, and nets."""
-    board = parse_eprj3(args.project)
+    board = parse_eprj3(args.project, board_name=args.board)
     if args.ref:
         comp = board.get_component(args.ref)
         seen_pins: set[str] = set()
@@ -125,21 +125,26 @@ def _cmd_mate(args: argparse.Namespace) -> int:
                 args.mating,
                 board_a_override=args.board_a,
                 board_b_override=args.board_b,
+                board_a_name_override=args.board_a_name,
+                board_b_name_override=args.board_b_name,
                 pitch_tolerance_override=args.pitch_tolerance,
                 pad_tolerance_override=args.pad_tolerance,
             )
-            board_cache: dict[Path, object] = {}
+            board_cache: dict[tuple[Path, str | None], object] = {}
 
-            def _get_board(path: Path) -> object:
-                if path not in board_cache:
-                    board_cache[path] = parse_eprj3(path, require_pcb=True)
-                return board_cache[path]
+            def _get_board(path: Path, board_name: str | None) -> object:
+                key = (path, board_name)
+                if key not in board_cache:
+                    board_cache[key] = parse_eprj3(
+                        path, board_name=board_name, require_pcb=True
+                    )
+                return board_cache[key]
 
             if not config.is_multi and len(config.entries) == 1:
                 entry = config.entries[0]
                 payload, _ = _run_mating_entry(
-                    _get_board(entry.board_a),
-                    _get_board(entry.board_b),
+                    _get_board(entry.board_a, entry.board_a_name),
+                    _get_board(entry.board_b, entry.board_b_name),
                     entry.spec,
                     include_context=args.include_context,
                 )
@@ -148,8 +153,8 @@ def _cmd_mate(args: argparse.Namespace) -> int:
                 all_findings: list[dict[str, object]] = []
                 for entry in config.entries:
                     entry_payload, findings = _run_mating_entry(
-                        _get_board(entry.board_a),
-                        _get_board(entry.board_b),
+                        _get_board(entry.board_a, entry.board_a_name),
+                        _get_board(entry.board_b, entry.board_b_name),
                         entry.spec,
                         include_context=args.include_context,
                     )
@@ -163,12 +168,21 @@ def _cmd_mate(args: argparse.Namespace) -> int:
                     "findings": all_findings,
                 }
         else:
+            board_b_path = args.board_b
+            if (
+                not board_b_path
+                and args.board_a
+                and args.board_a_name
+                and args.board_b_name
+            ):
+                board_b_path = args.board_a
+
             missing = [
                 flag
                 for flag, val in (
                     ("--board-a", args.board_a),
                     ("--ref-a", args.ref_a),
-                    ("--board-b", args.board_b),
+                    ("--board-b", board_b_path),
                     ("--ref-b", args.ref_b),
                     ("--mode", args.mode),
                 )
@@ -178,8 +192,12 @@ def _cmd_mate(args: argparse.Namespace) -> int:
                 raise ValueError(
                     f"未使用 --mating 时必须提供以下参数: {', '.join(missing)}"
                 )
-            board_a = parse_eprj3(args.board_a, require_pcb=True)
-            board_b = parse_eprj3(args.board_b, require_pcb=True)
+            board_a = parse_eprj3(
+                args.board_a, board_name=args.board_a_name, require_pcb=True
+            )
+            board_b = parse_eprj3(
+                board_b_path, board_name=args.board_b_name, require_pcb=True
+            )
             spec = MatingSpec(
                 connection_id=args.connection_id or f"{args.ref_a}_{args.ref_b}",
                 board_a_ref=args.ref_a,
@@ -198,6 +216,8 @@ def _cmd_mate(args: argparse.Namespace) -> int:
                 pad_tolerance_mm=(
                     args.pad_tolerance if args.pad_tolerance is not None else 0.15
                 ),
+                board_a_name=args.board_a_name,
+                board_b_name=args.board_b_name,
             )
             payload, _ = _run_mating_entry(
                 board_a,
@@ -230,11 +250,13 @@ def build_parser() -> argparse.ArgumentParser:
         "dump", help="输出 .eprj3 工程所有接插件及其引脚、网络名、层别和坐标的纯净 JSON"
     )
     p_dump.add_argument("project", help=".eprj3 工程目录路径或 .eprj3 清单文件路径")
+    p_dump.add_argument("--board", help="可选：单工程多板模式下指定要抽取的子板名")
 
     p_inspect = sub.add_parser(
         "inspect", help="确定性解析 .eprj3 工程的接插件封装、焊盘坐标、网络与局部子电路"
     )
     p_inspect.add_argument("project", help=".eprj3 工程目录路径或 .eprj3 清单文件路径")
+    p_inspect.add_argument("--board", help="可选：单工程多板模式下指定要抽取的子板名")
     p_inspect.add_argument("--ref", help="查看指定位号（如 J1）的引脚网络与对端局部子电路上下文")
     p_inspect.add_argument(
         "--connectors-only",
@@ -256,8 +278,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="mating.json 配置文件路径（支持单个或多个连接定义，可与 --board-a/--board-b 覆盖联用）",
     )
     p_mate.add_argument("--board-a", help="Board A 的 .eprj3 工程目录或清单路径")
+    p_mate.add_argument("--board-a-name", help="可选：单工程多板模式下 Board A 的子板名")
     p_mate.add_argument("--ref-a", help="Board A 目标接插件位号（如 J1）")
-    p_mate.add_argument("--board-b", help="Board B 的 .eprj3 工程目录或清单路径")
+    p_mate.add_argument("--board-b", help="Board B 的 .eprj3 工程目录或清单路径（单工程多板且已传 --board-a-name/--board-b-name 时可省略）")
+    p_mate.add_argument("--board-b-name", help="可选：单工程多板模式下 Board B 的子板名")
     p_mate.add_argument("--ref-b", help="Board B 目标接插件位号（如 J2）")
     p_mate.add_argument(
         "--mode",

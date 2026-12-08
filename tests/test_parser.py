@@ -11,7 +11,12 @@ from unittest.mock import patch
 
 from boardlink import cli
 from boardlink.models import LayerSide
-from boardlink.parser.eprj3 import MIL_TO_MM, _transform_pad_to_board_mm, parse_eprj3
+from boardlink.parser.eprj3 import (
+    MIL_TO_MM,
+    _transform_pad_to_board_mm,
+    list_eprj3_boards,
+    parse_eprj3,
+)
 from boardlink.parser.stream import parse_record_stream
 
 
@@ -261,6 +266,88 @@ class TestStreamAndEprj3Parser(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload["board_name"], "锂电池555呼吸灯板")
         self.assertEqual([c["designator"] for c in payload["connectors"]], ["J1", "J2"])
+
+    def test_single_project_multi_board_extraction_and_compat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "DualBoardProj"
+            (root / "sch" / "Schematic1").mkdir(parents=True, exist_ok=True)
+            (root / "sch" / "Schematic2").mkdir(parents=True, exist_ok=True)
+            (root / "pcb").mkdir(parents=True, exist_ok=True)
+
+            manifest = {
+                "name": "DualBoardProj",
+                "format": "folder",
+                "profile": {
+                    "boards": {
+                        "b_uuid_1": {"uuid": "b_uuid_1", "title": "BoardA", "zIndex": 1},
+                        "b_uuid_2": {"uuid": "b_uuid_2", "title": "BoardB", "zIndex": 2},
+                    },
+                    "schematics": {
+                        "s_uuid_1": {"uuid": "s_uuid_1", "name": "Schematic1", "board": "b_uuid_1"},
+                        "s_uuid_2": {"uuid": "s_uuid_2", "name": "Schematic2", "board": "b_uuid_2"},
+                    },
+                    "pcbs": {
+                        "p_uuid_1": {"uuid": "p_uuid_1", "title": "PCB1", "board": "b_uuid_1"},
+                        "p_uuid_2": {"uuid": "p_uuid_2", "title": "PCB2", "board": "b_uuid_2"},
+                    },
+                },
+            }
+            (root / "DualBoardProj.eprj3").write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+
+            for sch_dir, comp_id, refdes, dev_name in (
+                ("Schematic1", "ca1", "J1", "HDR-A"),
+                ("Schematic2", "cb1", "J1", "HDR-B"),
+            ):
+                sch_lines = [
+                    _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SCH_PAGE", "uuid": f"page_{sch_dir}"}),
+                    _rec(
+                        {"type": "COMPONENT", "ticket": 2, "id": comp_id},
+                        {"x": 0, "y": 0, "rotation": 0, "attrs": {"DeviceName": json.dumps({"name": dev_name})}},
+                    ),
+                    _rec({"type": "ATTR", "ticket": 3, "id": f"a_{comp_id}"}, {"parentId": comp_id, "key": "Designator", "value": refdes}),
+                ]
+                (root / "sch" / sch_dir / "P1.esch2").write_text("".join(sch_lines), encoding="utf-8")
+
+            for pcb_name, pcb_uuid, board_uuid, net1, net2 in (
+                ("PCB1", "p_uuid_1", "b_uuid_1", "3V3", "GND"),
+                ("PCB2", "p_uuid_2", "b_uuid_2", "5V", "GND"),
+            ):
+                pcb_lines = [
+                    _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "FOOTPRINT", "uuid": "fp_2p"}),
+                    _rec({"type": "META", "ticket": 2, "id": "META"}, {"title": "HDR-1x2-P2.54"}),
+                    _rec({"type": "PAD", "ticket": 3, "id": "p1"}, {"num": "1", "centerX": -50, "centerY": 0, "layerId": 12}),
+                    _rec({"type": "PAD", "ticket": 4, "id": "p2"}, {"num": "2", "centerX": 50, "centerY": 0, "layerId": 12}),
+                    _rec({"type": "DOCHEAD", "ticket": 5}, {"docType": "PCB", "uuid": pcb_uuid}),
+                    _rec({"type": "META", "ticket": 6, "id": "META"}, {"title": pcb_name, "board": board_uuid}),
+                    _rec({"type": "COMPONENT", "ticket": 7, "id": "pc1"}, {"layerId": 1, "x": 100, "y": 100, "angle": 0, "attrs": {}}),
+                    _rec({"type": "ATTR", "ticket": 8, "id": "ad"}, {"parentId": "pc1", "key": "Designator", "value": "J1"}),
+                    _rec({"type": "ATTR", "ticket": 9, "id": "af"}, {"parentId": "pc1", "key": "Footprint", "value": "fp_2p"}),
+                    _rec({"type": "PAD_NET", "ticket": 10, "id": json.dumps(["PAD_NET", "pc1", "1", "p1"])}, {"padNet": net1}),
+                    _rec({"type": "PAD_NET", "ticket": 11, "id": json.dumps(["PAD_NET", "pc1", "2", "p2"])}, {"padNet": net2}),
+                ]
+                (root / "pcb" / f"{pcb_name}.epcb2").write_text("".join(pcb_lines), encoding="utf-8")
+
+            self.assertEqual(list_eprj3_boards(root), ["BoardA", "BoardB"])
+
+            board_a = parse_eprj3(root, board_name="BoardA", require_pcb=True)
+            board_b = parse_eprj3(root, board_name="BoardB", require_pcb=True)
+            self.assertEqual(board_a.name, "BoardA")
+            self.assertEqual(board_b.name, "BoardB")
+            self.assertEqual(board_a.get_component("J1").device_name, "HDR-A")
+            self.assertEqual(board_b.get_component("J1").device_name, "HDR-B")
+            self.assertEqual(board_a.get_component("J1").pin_nets()["1"], "3V3")
+            self.assertEqual(board_b.get_component("J1").pin_nets()["1"], "5V")
+
+            with self.assertRaises(ValueError) as err:
+                parse_eprj3(root, board_name="NonExistent")
+            self.assertIn("BoardA", str(err.exception))
+
+            # Backward-compatibility: omitting board_name still parses project normally
+            legacy = parse_eprj3(root, require_pcb=True)
+            self.assertEqual(legacy.name, "DualBoardProj")
+            self.assertIn("J1", legacy.components)
 
 
 if __name__ == "__main__":

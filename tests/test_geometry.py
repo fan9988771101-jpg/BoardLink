@@ -217,7 +217,9 @@ class TestGeometryAndPhysicalRules(unittest.TestCase):
         }
         nets_b = dict(nets_a)
 
-        # Scenario 1: Correctly mirrored mating pair (Board A BOTTOM-mirrored vs Board B TOP)
+        # Scenario 1: Correctly mirrored mating pair (Board A BOTTOM pre-mirrored footprint vs Board B TOP)
+        # JLCEDA BOTTOM placement already mirrors local X once; a pre-mirrored footprint cancels that so
+        # its TOP-view layout matches Board B TOP (`mirrored_x=False`) and opposite-layer mating is 1:1.
         conn_a_ok = ConnectorSpec(
             board_name="CoreBoard",
             refdes="J1",
@@ -226,7 +228,7 @@ class TestGeometryAndPhysicalRules(unittest.TestCase):
             rotation_deg=0.0,
             pitch_mm=2.54,
             pads=_make_2x5_pads(
-                layer=LayerSide.BOTTOM, mirrored_x=True, offset_x_mm=20.0, offset_y_mm=15.0, nets=nets_a
+                layer=LayerSide.BOTTOM, mirrored_x=False, offset_x_mm=20.0, offset_y_mm=15.0, nets=nets_a
             ),
         )
         conn_b_std = ConnectorSpec(
@@ -254,19 +256,6 @@ class TestGeometryAndPhysicalRules(unittest.TestCase):
         self.assertEqual(ok_res.max_displacement_mm, 0.0)
         self.assertEqual(check_physical_mating(ok_res), [])
 
-        # Scenario 2: Novice unmirrored mistake (identical TOP-view 2x5 layout on both boards)
-        conn_a_unmirrored = ConnectorSpec(
-            board_name="CoreBoard_Bad",
-            refdes="J1",
-            footprint="HDR-2x5-2.54-STD",
-            layer=LayerSide.TOP,
-            rotation_deg=0.0,
-            pitch_mm=2.54,
-            pads=_make_2x5_pads(
-                layer=LayerSide.TOP, mirrored_x=False, offset_x_mm=20.0, offset_y_mm=15.0, nets=nets_a
-            ),
-        )
-        bad_res = mate_connectors(conn_a_unmirrored, conn_b_std, spec)
         expected_swapped = [
             ("1", "2"),
             ("2", "1"),
@@ -279,6 +268,39 @@ class TestGeometryAndPhysicalRules(unittest.TestCase):
             ("9", "10"),
             ("10", "9"),
         ]
+
+        # Scenario 2a: Standard unmirrored footprint placed on BOTTOM (`mirrored_x=True` in TOP view) vs TOP
+        conn_a_bottom_unmirrored = ConnectorSpec(
+            board_name="CoreBoard_BottomBad",
+            refdes="J1",
+            footprint="HDR-2x5-2.54-STD",
+            layer=LayerSide.BOTTOM,
+            rotation_deg=0.0,
+            pitch_mm=2.54,
+            pads=_make_2x5_pads(
+                layer=LayerSide.BOTTOM, mirrored_x=True, offset_x_mm=20.0, offset_y_mm=15.0, nets=nets_a
+            ),
+        )
+        bad_bottom_res = mate_connectors(conn_a_bottom_unmirrored, conn_b_std, spec)
+        self.assertEqual(
+            [(p.board_a_pin, p.board_b_pin) for p in bad_bottom_res.pin_pairs],
+            expected_swapped,
+        )
+        self.assertEqual(bad_bottom_res.max_displacement_mm, 0.0)
+
+        # Scenario 2b: Novice unmirrored mistake on TOP vs TOP (identical TOP-view layout flipped face-to-face)
+        conn_a_unmirrored = ConnectorSpec(
+            board_name="CoreBoard_Bad",
+            refdes="J1",
+            footprint="HDR-2x5-2.54-STD",
+            layer=LayerSide.TOP,
+            rotation_deg=0.0,
+            pitch_mm=2.54,
+            pads=_make_2x5_pads(
+                layer=LayerSide.TOP, mirrored_x=False, offset_x_mm=20.0, offset_y_mm=15.0, nets=nets_a
+            ),
+        )
+        bad_res = mate_connectors(conn_a_unmirrored, conn_b_std, spec)
         self.assertEqual(
             [(p.board_a_pin, p.board_b_pin) for p in bad_res.pin_pairs],
             expected_swapped,

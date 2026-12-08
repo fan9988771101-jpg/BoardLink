@@ -67,6 +67,8 @@ class MatingSpec:
     cable_type: FpcCableType | None = None
     pitch_tolerance_mm: float = 0.03
     pad_tolerance_mm: float = 0.15
+    board_a_name: str | None = None
+    board_b_name: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -83,6 +85,8 @@ class MatingSpec:
             "cable_type": self.cable_type.value if self.cable_type is not None else None,
             "pitch_tolerance_mm": self.pitch_tolerance_mm,
             "pad_tolerance_mm": self.pad_tolerance_mm,
+            "board_a_name": self.board_a_name,
+            "board_b_name": self.board_b_name,
         }
 
     @classmethod
@@ -106,6 +110,8 @@ class MatingSpec:
         rot_raw = data.get("rotation_offset_deg")
         pitch_tol_raw = data.get("pitch_tolerance_mm")
         pad_tol_raw = data.get("pad_tolerance_mm")
+        board_a_name = data.get("board_a_name")
+        board_b_name = data.get("board_b_name")
 
         return cls(
             connection_id=connection_id,
@@ -121,6 +127,8 @@ class MatingSpec:
             cable_type=FpcCableType(str(cable_type)) if cable_type not in (None, "") else None,
             pitch_tolerance_mm=float(pitch_tol_raw) if pitch_tol_raw is not None else 0.03,
             pad_tolerance_mm=float(pad_tol_raw) if pad_tol_raw is not None else 0.15,
+            board_a_name=str(board_a_name).strip() if board_a_name not in (None, "") else None,
+            board_b_name=str(board_b_name).strip() if board_b_name not in (None, "") else None,
         )
 
 
