@@ -52,6 +52,7 @@ flowchart TD
 ```text
 BoardLink/
 ├── README.md                        # 项目说明与快速上手
+├── SKILL.md                         # 正式 Agent Skill 规范（双 Harness × 三模型协同工作流与审查契约）
 ├── pyproject.toml                   # Python 包与 CLI 入口配置
 ├── docs/
 │   ├── PROPOSAL.md                  # 赛事立项方案归档
@@ -66,8 +67,8 @@ BoardLink/
 │   ├── reviewers/                   # 多厂商主审 + 隔离盲审 + 证据裁决器
 │   └── eda_cli/                     # 嘉立创 EDA CLI (lceda-pro) 写回标注桥接
 ├── skills/boardlink-audit/
-│   └── SKILL.md                     # 标准 Agent Skill（适配 Antigravity / DSH / Claude Code 等）
-├── cases/                           # 4 组真实双板 .eprj3 测试案例（持续完善中）
+│   └── SKILL.md                     # Skill 兼容入口索引（指向根目录 SKILL.md）
+├── cases/                           # 真实双板 .eprj3 测试案例
 └── tests/                           # 单元测试与回归测试
 ```
 
@@ -102,7 +103,20 @@ boardlink doctor
 pytest
 ```
 
-> 详细验收标准与案例预期结果请查看 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)；技术实现与盲审协议设计请查看 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+> 详细验收标准与案例预期结果请查看 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)；技术实现与盲审协议设计请查看 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；完整跨平台协同操作指南请查看 [SKILL.md](SKILL.md)。
+
+---
+
+## 双 Harness × 三模型协同审查（Agent Skill 入口）
+
+BoardLink 采用 **「双 Harness（Antigravity + DeepSeek Harness）× 三模型（Gemini + Claude + DeepSeek）」** 协同审查流程，通过本地文件契约完全解耦，完整规范与触发模板见根目录 [SKILL.md](SKILL.md)：
+
+1. **生成标准审查包**：`boardlink prepare --mating <mating.json> --out-dir <out_dir>` 产出 `mate_result.json`、`primary_input.json` 与脱敏隔离的 `blind_input.json`。
+2. **主审（Antigravity / Gemini）**：读取 `SKILL.md` 与 `primary_input.json`，输出并校验 `review_gemini.json`。
+3. **双端独立盲审（严格隔离）**：
+   - 在 **Antigravity 空白 Claude 会话** 仅读取 `SKILL.md` 与 `blind_input.json`，输出 `review_claude.json`；
+   - 在 **DeepSeek Harness** 独立会话仅读取 `SKILL.md` 与 `blind_input.json`，输出 `review_deepseek.json`（保留 `boardlink review` 作为 API/CLI 自动降级通道）。
+4. **确定性 2/3 多数决裁决**：`boardlink adjudicate --mate <out_dir>/mate_result.json --review <out_dir>/review_gemini.json --review <out_dir>/review_claude.json --review <out_dir>/review_deepseek.json --out-json <out_dir>/report.json --out-md <out_dir>/report.md`，输出投票矩阵并仅允许 `DETERMINISTIC` / `CONFIRMED`（`>=2/3`）进入 M5 写回。
 
 ---
 
