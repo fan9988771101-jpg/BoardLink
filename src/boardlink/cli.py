@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from boardlink import __version__
+from boardlink.context import enrich_pin_pairs_context
 from boardlink.geometry import (
     FpcCableType,
     FpcContactSide,
@@ -20,6 +21,7 @@ from boardlink.geometry import (
     mate_boards,
 )
 from boardlink.parser import parse_eprj3
+from boardlink.reviewers.schema import REVIEWER_OUTPUT_JSON_SCHEMA
 from boardlink.rules import check_electrical_mating, check_physical_mating
 
 
@@ -233,6 +235,156 @@ def _cmd_mate(args: argparse.Namespace) -> int:
     return 0
 
 
+_BLIND_REVIEW_INSTRUCTIONS = (
+    "你是一名独立硬件互联盲审工程师。请仅依据提供的物理 Pin-to-Pin 映射与双端局部子电路上下文，"
+    "独立审查跨板电气与拓扑隐患，严禁臆测未出现在网表中的器件或电阻。"
+    "重点核查 5 大维度：spatial_mirror（镜像/首尾反转）、power_conflict（电源轨碰撞/短路）、"
+    "signal_level_dir（信号方向对撞或跨压域直连无电平转换，务必核对双端直连 IC 的 power_rails / supply_voltages_v）、"
+    "bus_floating（开漏总线如 I2C 两端均无上拉电阻，务必核对双端 pull_up_resistors 列表，或关键控制脚对端悬空）、"
+    "physical_mismatch（Pitch/Pin数/对齐误差）。"
+    "正常电源、地或已正确串联限流驱动的引脚（例如含串联限流电阻与 LED 到地）切勿误报。"
+    "请严格按照 output_schema 输出纯 JSON，每条 finding 必须引用具体的 connection_id、pin_pairs（如 'H1.5 <-> H2.5'）与真实网表证据。"
+)
+
+
+def _cmd_prepare(args: argparse.Namespace) -> int:
+    """Prepare `mate_result.json`, `primary_input.json`, and isolated `blind_input.json`."""
+    try:
+        config = load_mating_config(args.mating)
+        board_cache: dict[tuple[Path, str | None], object] = {}
+
+        def _get_board(path: Path, board_name: str | None) -> object:
+            key = (path, board_name)
+            if key not in board_cache:
+                board_cache[key] = parse_eprj3(
+                    path, board_name=board_name, require_pcb=True
+                )
+            return board_cache[key]
+
+        mate_connections: list[dict[str, object]] = []
+        enriched_connections: list[dict[str, object]] = []
+        blind_connections: list[dict[str, object]] = []
+        deterministic_findings: list[dict[str, object]] = []
+        total_pin_pairs = 0
+        board_a_names: list[str] = []
+        board_b_names: list[str] = []
+
+        for entry in config.entries:
+            board_a = _get_board(entry.board_a, entry.board_a_name)
+            board_b = _get_board(entry.board_b, entry.board_b_name)
+            mating = mate_boards(board_a, board_b, entry.spec, include_context=False)
+            findings = check_physical_mating(mating) + check_electrical_mating(
+                mating.pin_pairs
+            )
+            finding_dicts = [f.to_dict() for f in findings]
+            deterministic_findings.extend(finding_dicts)
+
+            if board_a.name not in board_a_names:
+                board_a_names.append(board_a.name)
+            if board_b.name not in board_b_names:
+                board_b_names.append(board_b.name)
+
+            mate_conn = mating.to_dict(include_context=False)
+            mate_conn["findings"] = finding_dicts
+            mate_connections.append(mate_conn)
+
+            enriched_pairs = enrich_pin_pairs_context(
+                mating.pin_pairs, board_a, board_b, include_legacy_peers=False
+            )
+            total_pin_pairs += len(enriched_pairs)
+            serialized_pairs = [p.to_dict(include_context=True) for p in enriched_pairs]
+
+            enriched_conn = mating.to_dict(include_context=False)
+            enriched_conn["pin_pairs"] = serialized_pairs
+            enriched_conn["findings"] = finding_dicts
+            enriched_connections.append(enriched_conn)
+
+            blind_connections.append(
+                {
+                    "connection_id": mating.spec.connection_id,
+                    "mode": mating.spec.mode.value,
+                    "fpc_reversed": mating.fpc_reversed,
+                    "max_displacement_mm": round(mating.max_displacement_mm, 4),
+                    "board_a": mate_conn["board_a"],
+                    "board_b": mate_conn["board_b"],
+                    "unmatched_a": mate_conn["unmatched_a"],
+                    "unmatched_b": mate_conn["unmatched_b"],
+                    "pin_pairs": serialized_pairs,
+                }
+            )
+
+        board_a_label = " / ".join(board_a_names)
+        board_b_label = " / ".join(board_b_names)
+
+        mate_result_payload = {
+            "schema_version": "1.0",
+            "case_name": config.case_name,
+            "mating_file": str(config.source_path),
+            "board_a": board_a_label,
+            "board_b": board_b_label,
+            "connection_count": len(mate_connections),
+            "connections": mate_connections,
+            "findings": deterministic_findings,
+        }
+
+        primary_input_payload = {
+            "schema_version": "1.0",
+            "packet_type": "primary_review_input",
+            "case_name": config.case_name,
+            "board_a": board_a_label,
+            "board_b": board_b_label,
+            "review_instructions": _BLIND_REVIEW_INSTRUCTIONS,
+            "mate_result": mate_result_payload,
+            "connections": enriched_connections,
+            "deterministic_findings": deterministic_findings,
+            "output_schema": REVIEWER_OUTPUT_JSON_SCHEMA,
+        }
+
+        blind_input_payload = {
+            "schema_version": "1.0",
+            "packet_type": "blind_review_input",
+            "packet_id": "blind_audit_packet",
+            "review_instructions": _BLIND_REVIEW_INSTRUCTIONS,
+            "connection_count": len(blind_connections),
+            "connections": blind_connections,
+            "output_schema": REVIEWER_OUTPUT_JSON_SCHEMA,
+        }
+
+        out_dir = Path(args.out_dir).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        mate_path = out_dir / "mate_result.json"
+        primary_path = out_dir / "primary_input.json"
+        blind_path = out_dir / "blind_input.json"
+
+        mate_path.write_text(
+            json.dumps(mate_result_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        primary_path.write_text(
+            json.dumps(primary_input_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        blind_path.write_text(
+            json.dumps(blind_input_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except (ValueError, KeyError, FileNotFoundError, json.JSONDecodeError, OSError) as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+    summary = {
+        "out_dir": str(out_dir),
+        "mate_result": str(mate_path),
+        "primary_input": str(primary_path),
+        "blind_input": str(blind_path),
+        "connection_count": len(mate_connections),
+        "pin_pair_count": total_pin_pairs,
+        "deterministic_finding_count": len(deterministic_findings),
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boardlink",
@@ -335,6 +487,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="在输出的 pin_pairs 中附带双端局部子电路上下文",
     )
+
+    p_prepare = sub.add_parser(
+        "prepare",
+        help="执行确定性映射与局部子电路提取，生成 mate_result.json / primary_input.json / 隔离盲审包 blind_input.json",
+    )
+    p_prepare.add_argument(
+        "--mating",
+        required=True,
+        help="mating.json 配置文件路径",
+    )
+    p_prepare.add_argument(
+        "--out-dir",
+        required=True,
+        help="输出目录路径（自动创建）",
+    )
     return parser
 
 
@@ -349,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_inspect(args)
     if args.command == "mate":
         return _cmd_mate(args)
+    if args.command == "prepare":
+        return _cmd_prepare(args)
     parser.print_help()
     return 0
 
