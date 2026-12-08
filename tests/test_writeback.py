@@ -14,8 +14,10 @@ import pytest
 from boardlink.cli import main as cli_main
 from boardlink.eda_cli import (
     BOARDLINK_TEXT_PREFIX,
+    DEFAULT_ANNOTATION_COLOR,
     EdaCliBridge,
     EdaCliError,
+    color_for_severity,
     execute_writeback,
     filter_writeback_findings,
 )
@@ -102,11 +104,11 @@ def test_verdict_gate_blocks_review_needed_and_rejected() -> None:
     ]
 
 
-def test_copy_on_write_blocks_source_or_cases_target(tmp_path: Path) -> None:
+def test_copy_on_write_and_inplace_cases_guard(tmp_path: Path) -> None:
     report_path = tmp_path / "report.json"
     report_path.write_text(json.dumps(_make_mixed_report()), encoding="utf-8")
 
-    # 1. Refusing direct overwrite of the source project directory
+    # 1. Refusing direct overwrite when --out-project equals the source project directory
     with pytest.raises(ValueError, match="安全门禁拦截"):
         execute_writeback(
             report_path=report_path,
@@ -115,13 +117,22 @@ def test_copy_on_write_blocks_source_or_cases_target(tmp_path: Path) -> None:
             dry_run=True,
         )
 
-    # 2. Refusing target inside `cases/`
+    # 2. Refusing --out-project inside `cases/`
     cases_target = REPO_ROOT / "cases" / "_forbidden_writeback_copy"
     with pytest.raises(ValueError, match="cases/"):
         execute_writeback(
             report_path=report_path,
             mating_path=CASE3_MATING,
             out_project=cases_target,
+            dry_run=True,
+        )
+
+    # 3. Refusing default in-place writeback against any project under `cases/`
+    with pytest.raises(ValueError, match="cases/"):
+        execute_writeback(
+            report_path=report_path,
+            project_path=CASE3_PROJECT,
+            out_project=None,
             dry_run=True,
         )
 
@@ -157,18 +168,24 @@ def test_dry_run_preview_does_not_spawn_cli_and_layouts_without_overlap(
 
     js_text = script_file.read_text(encoding="utf-8")
     assert "eda.sch_SourcePrimitiveText.add" in js_text
+    assert "eda.sch_PrimitiveText.modify" in js_text
     assert "eda.sch_SourceDocument.waitForPersistReady" in js_text
     assert "REVIEW_NEEDED" not in js_text
     assert "REJECTED" not in js_text
 
     additions = result["projects"][0]["additions"]
     assert all(a["text"].startswith(BOARDLINK_TEXT_PREFIX) for a in additions)
-    h1_items = [a for a in additions if a["refdes"] == "H1"]
-    h2_items = [a for a in additions if a["refdes"] == "H2"]
-    assert len(h1_items) == 2
-    assert len(h2_items) == 2
-    assert abs(h1_items[0]["y"] - h1_items[1]["y"]) == pytest.approx(20.0)
-    assert abs(h2_items[0]["y"] - h2_items[1]["y"]) == pytest.approx(20.0)
+    assert all(a["color"] == "#D92B2B" for a in additions)
+    sch1_items = [a for a in additions if a["schematic_name"] == "Schematic1"]
+    sch2_items = [a for a in additions if a["schematic_name"] == "Schematic2"]
+    assert len(sch1_items) == 2
+    assert len(sch2_items) == 2
+    assert abs(sch1_items[0]["y"] - sch1_items[1]["y"]) == pytest.approx(20.0)
+    assert abs(sch2_items[0]["y"] - sch2_items[1]["y"]) == pytest.approx(20.0)
+    # Page-wide circuit bbox places Schematic1 below 260 (and above 190.5 A4 title block)
+    # and Schematic2 strictly below 455 (U1 GND symbol at y=455..480)
+    assert all(198.5 <= a["y"] < 260.0 for a in sch1_items)
+    assert all(a["y"] <= 420.0 for a in sch2_items)
 
 
 def test_idempotent_cleanup_and_clean_only_mode(tmp_path: Path) -> None:
@@ -323,6 +340,7 @@ def test_live_writeback_closes_cli_session_even_on_invoke_failure(tmp_path: Path
         return {"ok": True}
 
     with (
+        patch.object(bridge, "find_active_project_session", return_value=None),
         patch.object(bridge, "open_project", side_effect=_mock_open),
         patch.object(bridge, "invoke_code_file", side_effect=_mock_invoke),
         patch.object(bridge, "close_session", side_effect=_mock_close),
@@ -374,3 +392,130 @@ def test_cli_writeback_dry_run_and_validation(tmp_path: Path, capsys: pytest.Cap
         ]
     )
     assert rc_err == 2
+
+
+def test_inplace_writeback_colors_and_clean_only_with_project_flag(tmp_path: Path) -> None:
+    user_proj = tmp_path / "my_case3_board"
+    shutil.copytree(CASE3_PROJECT, user_proj)
+
+    report = {
+        "case_name": "case3_mixed_signal",
+        "board_a": "Board1",
+        "board_b": "Board2",
+        "findings": [
+            {
+                "id": "BL-ADJ-SIG-001",
+                "category": "signal_level_dir",
+                "severity": "HIGH",
+                "connection_id": "conn_H1_H2",
+                "title": "CTRL_SIG 跨压域直连",
+                "pin_pairs": ["H1.5 <-> H2.5"],
+                "verdict": "CONFIRMED",
+                "allow_writeback": True,
+            },
+            {
+                "id": "BL-ADJ-BUS-002",
+                "category": "bus_floating",
+                "severity": "MEDIUM",
+                "connection_id": "conn_H1_H2",
+                "title": "I2C 总线缺失上拉",
+                "pin_pairs": ["H1.3 <-> H2.3", "H1.4 <-> H2.4"],
+                "verdict": "CONFIRMED",
+                "allow_writeback": True,
+            },
+        ],
+    }
+    report_path = tmp_path / "audit_report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+
+    res = execute_writeback(
+        report_path=report_path,
+        project_path=user_proj,
+        out_project=None,
+        dry_run=True,
+    )
+    assert res["ok"] is True
+    assert res["write_target_mode"] == "in_place"
+    assert res["projects"][0]["in_place"] is True
+    # Sidecar scripts/manifests must not pollute the hardware project directory
+    assert not any(user_proj.glob("boardlink_writeback_*"))
+
+    additions = res["projects"][0]["additions"]
+    by_fid = {a["finding_id"]: a for a in additions}
+    assert by_fid["BL-ADJ-SIG-001"]["color"] == "#D92B2B"
+    assert by_fid["BL-ADJ-BUS-002"]["color"] == "#D97706"
+    assert color_for_severity("CRITICAL") == "#D92B2B"
+    assert color_for_severity("HIGH") == "#D92B2B"
+    assert color_for_severity("MEDIUM") == "#D97706"
+    assert DEFAULT_ANNOTATION_COLOR == "#D92B2B"
+
+    # Pure --clean with --project and no --out-project / --mating works cleanly
+    sch1_p1 = user_proj / "sch" / "Schematic1" / "P1.esch2"
+    lines = sch1_p1.read_text(encoding="utf-8").splitlines()
+    lines.append(
+        '{"type":"TEXT","ticket":9001,"id":"blold00000000001"}||{"zIndex":10,"x":125,"y":238,"rotation":0,"value":"[BoardLink][CONFIRMED][HIGH] OLD-1: old","color":"#D92B2B","fillColor":"#D92B2B","fontFamily":null,"fontSize":null,"strikeout":null,"underline":null,"italic":null,"fontWeight":null,"align":"LEFT_BOTTOM","yAxisDirection":"up"}|'
+    )
+    sch1_p1.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    clean_res = execute_writeback(
+        report_path=None,
+        project_path=user_proj,
+        out_project=None,
+        clean=True,
+        dry_run=True,
+    )
+    assert clean_res["write_target_mode"] == "in_place"
+    assert clean_res["annotations_to_remove"] == 1
+    assert clean_res["annotations_to_write"] == 0
+
+
+def test_user_session_reuse_never_closes_user_session(tmp_path: Path) -> None:
+    user_proj = tmp_path / "open_user_proj"
+    shutil.copytree(CASE3_PROJECT, user_proj)
+    report_path = tmp_path / "audit_report.json"
+    report_path.write_text(json.dumps(_make_mixed_report()), encoding="utf-8")
+
+    fake_exe = tmp_path / "lceda-pro.exe"
+    fake_exe.write_text("", encoding="utf-8")
+    bridge = EdaCliBridge(executable=str(fake_exe))
+
+    with (
+        patch.object(
+            bridge,
+            "find_active_project_session",
+            return_value={
+                "sessionId": "user-live-001",
+                "origin": "user",
+                "status": "alive",
+                "title": "case3",
+            },
+        ),
+        patch.object(bridge, "open_project") as mock_open,
+        patch.object(
+            bridge,
+            "invoke_code_file",
+            return_value={"ok": True, "value": {"addedCount": 4, "removedCount": 0}},
+        ) as mock_invoke,
+        patch.object(bridge, "close_session") as mock_close,
+        patch.object(
+            bridge,
+            "validate_format",
+            return_value={"ok": True, "cli_ok": True, "summary": {"error": 0}},
+        ),
+    ):
+        res = execute_writeback(
+            report_path=report_path,
+            project_path=user_proj,
+            out_project=None,
+            dry_run=False,
+            bridge=bridge,
+        )
+
+    mock_open.assert_not_called()
+    mock_close.assert_not_called()
+    mock_invoke.assert_called_once()
+    assert mock_invoke.call_args.args[0] == "user-live-001"
+    assert res["ok"] is True
+    assert res["write_target_mode"] == "in_place"
+    assert res["projects"][0]["session_id"] == "user-live-001"
+    assert res["projects"][0]["session_origin"] == "user"
+    assert res["projects"][0]["reused_user_session"] is True
