@@ -10,6 +10,7 @@ Enforces Windows CLI safety invariants verified in M1 (`docs/CLI_CAPABILITIES.md
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -208,6 +209,108 @@ class EdaCliBridge:
         env = self.run_json(["session", "list"])
         val = env.get("value")
         return list(val) if isinstance(val, list) else []
+
+    def invoke_code(
+        self,
+        session_id: str,
+        code: str,
+        *,
+        args: dict[str, Any] | None = None,
+        timeout_ms: int = 15000,
+    ) -> dict[str, Any]:
+        """Execute a short async JS snippet inside `session_id` via `invoke --code`."""
+        cli_args: list[str] = [
+            "invoke",
+            "--session",
+            str(session_id),
+            "--code",
+            code,
+            "--timeout",
+            str(int(timeout_ms)),
+        ]
+        if args is not None:
+            cli_args.extend(["--args", json.dumps(args, ensure_ascii=False)])
+        timeout_sec = max(15, int(timeout_ms / 1000) + 10)
+        return self.run_json(cli_args, timeout_sec=timeout_sec)
+
+    def find_active_project_session(
+        self,
+        project_path: str | Path,
+        *,
+        prefer_origin: str = "user",
+    ) -> dict[str, Any] | None:
+        """Locate an alive editor session currently hosting `project_path`, if any."""
+        manifest = _resolve_eprj3_manifest(project_path)
+        project_root = manifest.parent
+        manifest_norm = manifest.resolve().as_posix().rstrip("/").lower()
+        root_norm = project_root.resolve().as_posix().rstrip("/").lower()
+
+        target_hashes = {
+            hashlib.sha256(str(project_root.resolve()).encode("utf-8")).hexdigest(),
+            hashlib.sha256(project_root.resolve().as_posix().encode("utf-8")).hexdigest(),
+            hashlib.sha256(str(manifest.resolve()).encode("utf-8")).hexdigest(),
+            hashlib.sha256(manifest.resolve().as_posix().encode("utf-8")).hexdigest(),
+        }
+
+        try:
+            sessions = self.list_sessions()
+        except EdaCliError:
+            return None
+
+        alive = [s for s in sessions if str(s.get("status") or "").lower() == "alive"]
+        if not alive:
+            return None
+
+        # Sort so preferred origin (default "user") is inspected first
+        alive.sort(key=lambda s: (0 if s.get("origin") == prefer_origin else 1))
+
+        # Pass 1: direct path match from `session list`
+        for sess in alive:
+            raw_path = sess.get("path")
+            if not raw_path:
+                continue
+            try:
+                p_norm = Path(str(raw_path)).resolve().as_posix().rstrip("/").lower()
+            except OSError:
+                p_norm = str(raw_path).replace("\\", "/").rstrip("/").lower()
+            if p_norm in (manifest_norm, root_norm):
+                return dict(sess)
+
+        # Pass 2: query alive user sessions (which often report `path: null`) via `getCurrentProjectInfo`
+        probe_js = (
+            "const info = await eda.dmt_Project.getCurrentProjectInfo();"
+            "return info ? { uuid: info.uuid || null, friendlyName: info.friendlyName || null, "
+            "name: info.name || null, teamUuid: info.teamUuid || null } : null;"
+        )
+        for sess in alive:
+            if sess.get("path"):
+                continue
+            sid = str(sess.get("sessionId") or "").strip()
+            if not sid:
+                continue
+            try:
+                env = self.invoke_code(sid, probe_js, timeout_ms=10000)
+            except EdaCliError:
+                continue
+            info = env.get("value")
+            if not isinstance(info, dict):
+                continue
+            proj_uuid = str(info.get("uuid") or "").strip().lower()
+            team_uuid = str(info.get("teamUuid") or "").strip()
+            name = str(info.get("name") or "").strip().lstrip("/")
+            matched = proj_uuid in target_hashes
+            if not matched and team_uuid and name:
+                try:
+                    joined = (Path(team_uuid) / name).resolve().as_posix().rstrip("/").lower()
+                    matched = joined == root_norm
+                except OSError:
+                    matched = False
+            if matched:
+                enriched = dict(sess)
+                enriched["project_info"] = info
+                return enriched
+
+        return None
 
     def open_project(
         self,

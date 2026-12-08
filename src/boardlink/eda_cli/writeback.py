@@ -1,40 +1,60 @@
-"""Copy-on-Write schematic annotation writeback engine for JLCEDA Pro (`lceda-pro`).
+"""Schematic annotation writeback engine for JLCEDA Pro (`lceda-pro`).
 
 Safety gates enforced here:
 1. Verdict gate: ONLY findings with `verdict` in `{"DETERMINISTIC", "CONFIRMED"}` and
    `allow_writeback != False` are written back. `REVIEW_NEEDED` and `REJECTED` are blocked.
-2. Copy-on-Write protection: source `.eprj3` projects (especially under `cases/`) are never
-   mutated directly; everything operates on a copy under `--out-project`.
-3. Idempotent clean & non-overlapping layout: every annotation carries the `[BoardLink]`
-   prefix; re-running or passing `--clean` removes existing `[BoardLink]` `TEXT` primitives
-   on the target schematic pages before inserting the new stack, offset cleanly from the
-   target connector's symbol bounding box.
-4. Persist barrier & format validation: after `SCH_SourcePrimitiveText.add/remove`, the JS
-   script awaits `SCH_SourceDocument.waitForPersistReady({ projectId })`, and Python runs
-   `lceda-pro format validate --file <modified.esch2>` on every modified schematic file.
+2. Default in-place writeback + `cases/` protection: omitting `--out-project` writes directly
+   to the target `.eprj3` project (supporting one-click `--clean` after fixes), while strictly
+   blocking in-place mutation of any project under the frozen `cases/` benchmark directory.
+   Passing `--out-project` preserves Copy-on-Write isolation on a fresh project copy.
+3. Live user-session reuse: if the target project is already open in a desktop `origin: "user"`
+   session, `invoke` reuses that live session for WYSIWYG annotation (and NEVER closes it).
+4. Highlighted colors & page-wide anti-overlap layout: `CRITICAL`/`HIGH` annotations use
+   deep red (`#D92B2B`) and `MEDIUM` uses orange-red (`#D97706`) via `SCH_SourcePrimitiveText.add`
+   + `SCH_PrimitiveText.modify(..., { textColor })` + `SCH_Document.save()`, positioned cleanly
+   below the entire schematic circuit bounding box so annotations never cross symbols or GND flags.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from boardlink.eda_cli.bridge import EdaCliBridge, to_posix_path
-from boardlink.geometry.spec import load_mating_config
+from boardlink.geometry.discover import discover_mating_config
+from boardlink.geometry.spec import MatingConfig, load_mating_config
 from boardlink.parser.eprj3 import _resolve_project_paths
 from boardlink.parser.stream import DocumentBlock, parse_record_stream
 
 BOARDLINK_TEXT_PREFIX = "[BoardLink]"
 ALLOWED_WRITEBACK_VERDICTS = frozenset({"DETERMINISTIC", "CONFIRMED"})
 
+SEVERITY_COLOR_MAP: dict[str, str] = {
+    "CRITICAL": "#D92B2B",
+    "HIGH": "#D92B2B",
+    "MEDIUM": "#D97706",
+    "INFO": "#2563EB",
+}
+DEFAULT_ANNOTATION_COLOR = "#D92B2B"
+
 _DEFAULT_BBOX = (-20.0, -40.0, 20.0, 40.0)
 _LINE_SPACING_UNITS = 20.0  # 20 * 10 mil = 200 mil (5.08 mm) vertical spacing
-_CLEARANCE_UNITS = 30.0
+_PREFERRED_CLEARANCE_UNITS = 35.0
+_MIN_CLEARANCE_UNITS = 20.0
+_TITLE_BLOCK_MARGIN_UNITS = 8.0
+_MIN_SAFE_X_UNITS = 30.0
 _MIN_SAFE_Y_UNITS = 200.0
+
+
+def color_for_severity(severity: str) -> str:
+    """Return the schematic annotation hex color for a defect `severity`."""
+    return SEVERITY_COLOR_MAP.get(str(severity).strip().upper(), DEFAULT_ANNOTATION_COLOR)
 
 
 @dataclass(frozen=True)
@@ -50,7 +70,7 @@ class WritebackRemoval:
 
 @dataclass(frozen=True)
 class WritebackAddition:
-    """New `[BoardLink]` TEXT annotation scheduled near a connector symbol."""
+    """New `[BoardLink]` TEXT annotation scheduled below the schematic circuit body."""
 
     finding_id: str
     verdict: str
@@ -65,11 +85,12 @@ class WritebackAddition:
     x: float
     y: float
     rotation: float = 0.0
+    color: str = DEFAULT_ANNOTATION_COLOR
 
 
 @dataclass(frozen=True)
 class TargetPageInfo:
-    """Resolved schematic page metadata and connector anchors inside one `.eprj3` project."""
+    """Resolved schematic page metadata, connectors, and circuit bounding box."""
 
     schematic_name: str
     page_name: str
@@ -77,11 +98,13 @@ class TargetPageInfo:
     board_title: str | None
     connectors: dict[str, tuple[float, float, tuple[float, float, float, float]]]
     existing_boardlink_texts: list[tuple[str, str]]  # [(primitive_id, value), ...]
+    circuit_bbox: tuple[float, float, float, float] | None = None
+    title_block_top_y: float = 0.0
 
 
 @dataclass
 class WritebackProjectPlan:
-    """Writeback execution plan for a single `.eprj3` project copy."""
+    """Writeback execution plan for one `.eprj3` project (in-place or copy)."""
 
     source_root: Path
     source_manifest: Path
@@ -89,6 +112,7 @@ class WritebackProjectPlan:
     copy_manifest: Path
     manifest_json_path: Path
     script_js_path: Path
+    in_place: bool = False
     removals: list[WritebackRemoval] = field(default_factory=list)
     additions: list[WritebackAddition] = field(default_factory=list)
     modified_esch2_files: list[Path] = field(default_factory=list)
@@ -145,6 +169,10 @@ def _is_relative_to(path: Path, other: Path) -> bool:
         return False
 
 
+def _is_under_cases_dir(path: Path) -> bool:
+    return any(part.lower() == "cases" for part in path.resolve().parts)
+
+
 def _validate_copy_target(source_root: Path, copy_dir: Path) -> None:
     src = source_root.resolve()
     dst = copy_dir.resolve()
@@ -156,9 +184,17 @@ def _validate_copy_target(source_root: Path, copy_dir: Path) -> None:
         raise ValueError(
             f"安全门禁拦截：--out-project ({dst}) 与源工程目录 ({src}) 存在包含关系，拒绝写入。"
         )
-    if "cases" in dst.parts:
+    if _is_under_cases_dir(dst):
         raise ValueError(
             f"安全门禁拦截：禁止将写回副本目录置于 cases/ 基准目录下 ({dst})。"
+        )
+
+
+def _validate_inplace_target(source_root: Path) -> None:
+    if _is_under_cases_dir(source_root):
+        raise ValueError(
+            f"安全门禁拦截：严禁对仓库冻结基准目录 cases/ 下的工程执行原地写回 ({source_root.resolve()})，"
+            "请通过 --out-project 指定独立副本目录。"
         )
 
 
@@ -178,11 +214,15 @@ def prepare_project_copy(source_root: Path, copy_dir: Path) -> tuple[Path, Path]
     return copy_dir, existing_manifests[0]
 
 
-def _extract_symbol_bboxes(blocks: list[DocumentBlock]) -> dict[str, tuple[float, float, float, float]]:
+def _extract_symbol_bboxes(
+    blocks: list[DocumentBlock],
+) -> tuple[dict[str, tuple[float, float, float, float]], dict[str, dict[str, Any]]]:
     bboxes: dict[str, tuple[float, float, float, float]] = {}
+    meta_by_uuid: dict[str, dict[str, Any]] = {}
     for blk in blocks:
         if blk.doc_type != "SYMBOL":
             continue
+        meta_by_uuid[blk.uuid] = blk.meta
         parts = blk.records_of_type("PART")
         if not parts:
             continue
@@ -195,7 +235,55 @@ def _extract_symbol_bboxes(blocks: list[DocumentBlock]) -> dict[str, tuple[float
                 bboxes[blk.uuid] = (min(xs), min(ys), max(xs), max(ys))
             except (TypeError, ValueError):
                 continue
-    return bboxes
+    return bboxes, meta_by_uuid
+
+
+def _transform_symbol_bbox(
+    cx: float,
+    cy: float,
+    bbox: tuple[float, float, float, float],
+    rotation_deg: float,
+    mirror: Any,
+) -> tuple[float, float, float, float]:
+    min_x, min_y, max_x, max_y = bbox
+    corners = [(min_x, min_y), (min_x, max_y), (max_x, min_y), (max_x, max_y)]
+    mirrored = bool(mirror) and str(mirror).strip().lower() not in ("0", "false", "none")
+    rad = math.radians(rotation_deg)
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+
+    xs: list[float] = []
+    ys: list[float] = []
+    for lx, ly in corners:
+        if mirrored:
+            lx = -lx
+        rx = lx * cos_a - ly * sin_a
+        ry = lx * sin_a + ly * cos_a
+        xs.append(cx + rx)
+        ys.append(cy + ry)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _is_drawing_frame_component(
+    cattrs: dict[str, dict[str, Any]],
+    sym_meta: dict[str, Any],
+    bbox: tuple[float, float, float, float] | None,
+) -> bool:
+    if sym_meta.get("symbolType") == 20:
+        return True
+    title = str(sym_meta.get("title") or "").lower()
+    if "drawing-symbol" in title or "drawing_symbol" in title or "titleblock" in title:
+        return True
+    if "Border" in cattrs or "Title Block" in cattrs or "Size" in cattrs:
+        return True
+    if bbox is not None:
+        span_x = abs(bbox[2] - bbox[0])
+        span_y = abs(bbox[3] - bbox[1])
+        has_ref = bool(str((cattrs.get("Designator") or {}).get("value") or "").strip())
+        has_name = bool(str((cattrs.get("Name") or {}).get("value") or "").strip())
+        if not has_ref and not has_name and (span_x > 500.0 or span_y > 300.0):
+            return True
+    return False
 
 
 def _scan_esch2_page(
@@ -206,39 +294,119 @@ def _scan_esch2_page(
     board_title: str | None,
 ) -> TargetPageInfo:
     blocks = parse_record_stream(esch2_path)
-    symbol_bboxes = _extract_symbol_bboxes(blocks)
+    symbol_bboxes, symbol_meta = _extract_symbol_bboxes(blocks)
 
     connectors: dict[str, tuple[float, float, tuple[float, float, float, float]]] = {}
     existing_texts: list[tuple[str, str]] = []
+    circuit_xs: list[float] = []
+    circuit_ys: list[float] = []
+    title_block_top_y = 0.0
 
     for blk in blocks:
         if blk.doc_type != "SCH_PAGE":
             continue
-        attrs_by_parent: dict[str, dict[str, str]] = {}
+        attrs_by_parent: dict[str, dict[str, dict[str, Any]]] = {}
         for _aid, adata in blk.records_of_type("ATTR"):
             pid = str(adata.get("parentId") or "").strip()
             key = str(adata.get("key") or "").strip()
             if pid and key:
-                attrs_by_parent.setdefault(pid, {})[key] = str(adata.get("value") or "").strip()
+                attrs_by_parent.setdefault(pid, {})[key] = adata
 
+        frame_comp_ids: set[str] = set()
         for comp_id, cdata in blk.records_of_type("COMPONENT"):
             cattrs = attrs_by_parent.get(comp_id, {})
-            refdes = cattrs.get("Designator", "").strip()
-            if not refdes or refdes.endswith("?"):
-                continue
+            sym_uuid = str((cattrs.get("Symbol") or {}).get("value") or "").strip()
+            raw_bbox = symbol_bboxes.get(sym_uuid)
+            smeta = symbol_meta.get(sym_uuid, {})
+
             try:
                 cx = float(cdata.get("x", 0.0))
                 cy = float(cdata.get("y", 0.0))
             except (TypeError, ValueError):
                 cx, cy = 0.0, 0.0
-            sym_uuid = cattrs.get("Symbol", "")
-            bbox = symbol_bboxes.get(sym_uuid, _DEFAULT_BBOX)
-            connectors[refdes] = (cx, cy, bbox)
+            try:
+                rot = float(cdata.get("rotation", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                rot = 0.0
+
+            if _is_drawing_frame_component(cattrs, smeta, raw_bbox):
+                frame_comp_ids.add(comp_id)
+                if raw_bbox is not None:
+                    tb_box = _transform_symbol_bbox(cx, cy, raw_bbox, rot, cdata.get("mirror"))
+                    # Title block sits along bottom edge of A4/A3 drawing border (e.g. y=7..190.5)
+                    if tb_box[3] <= 260.0:
+                        title_block_top_y = max(title_block_top_y, tb_box[3])
+                continue
+
+            bbox = raw_bbox or _DEFAULT_BBOX
+            world_box = _transform_symbol_bbox(cx, cy, bbox, rot, cdata.get("mirror"))
+            circuit_xs.extend([world_box[0], world_box[2]])
+            circuit_ys.extend([world_box[1], world_box[3]])
+
+            refdes = str((cattrs.get("Designator") or {}).get("value") or "").strip()
+            if refdes and not refdes.endswith("?"):
+                connectors[refdes] = (cx, cy, bbox)
+
+        # Include wires, buses, junctions, no-connects, and graphical primitives in circuit bbox
+        for _wid, wdata in blk.records_of_type("WIRE"):
+            for pt in wdata.get("line") or []:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    try:
+                        circuit_xs.append(float(pt[0]))
+                        circuit_ys.append(float(pt[1]))
+                    except (TypeError, ValueError):
+                        continue
+
+        for rtype in ("BUS", "POLYLINE", "LINE", "ARC", "CIRCLE", "RECT", "JUNCTION", "NOCONNECT"):
+            for _rid, rdata in blk.records_of_type(rtype):
+                if isinstance(rdata.get("line"), list):
+                    for pt in rdata["line"]:
+                        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                            try:
+                                circuit_xs.append(float(pt[0]))
+                                circuit_ys.append(float(pt[1]))
+                            except (TypeError, ValueError):
+                                continue
+                if rdata.get("x") is not None and rdata.get("y") is not None:
+                    try:
+                        circuit_xs.append(float(rdata["x"]))
+                        circuit_ys.append(float(rdata["y"]))
+                    except (TypeError, ValueError):
+                        pass
+
+        # Include net labels, power names, designators, and component labels
+        for _aid, adata in blk.records_of_type("ATTR"):
+            pid = str(adata.get("parentId") or "").strip()
+            if pid in frame_comp_ids:
+                continue
+            if adata.get("x") is None or adata.get("y") is None:
+                continue
+            key = str(adata.get("key") or "").strip()
+            val = str(adata.get("value") or "").strip()
+            if key in ("NET", "Net", "Global Net Name", "Designator", "Name", "Value") and val:
+                try:
+                    circuit_xs.append(float(adata["x"]))
+                    circuit_ys.append(float(adata["y"]))
+                except (TypeError, ValueError):
+                    pass
 
         for tid, tdata in blk.records_of_type("TEXT"):
             val = str(tdata.get("value") or "")
             if val.startswith(BOARDLINK_TEXT_PREFIX):
                 existing_texts.append((tid, val))
+                continue
+            if tdata.get("x") is not None and tdata.get("y") is not None:
+                try:
+                    circuit_xs.append(float(tdata["x"]))
+                    circuit_ys.append(float(tdata["y"]))
+                except (TypeError, ValueError):
+                    pass
+
+    circuit_bbox = (
+        (min(circuit_xs), min(circuit_ys), max(circuit_xs), max(circuit_ys))
+        if circuit_xs and circuit_ys
+        else None
+    )
 
     return TargetPageInfo(
         schematic_name=schematic_name,
@@ -247,6 +415,8 @@ def _scan_esch2_page(
         board_title=board_title,
         connectors=connectors,
         existing_boardlink_texts=existing_texts,
+        circuit_bbox=circuit_bbox,
+        title_block_top_y=title_block_top_y,
     )
 
 
@@ -366,39 +536,65 @@ def _format_annotation_text(finding: dict[str, Any]) -> str:
     return f"{BOARDLINK_TEXT_PREFIX}[{verdict}][{severity}] {fid}: {single_line_title}"
 
 
-def _layout_annotations_for_anchor(
+def _layout_annotations_for_page(
     *,
-    comp_x: float,
-    comp_y: float,
-    bbox: tuple[float, float, float, float],
+    circuit_bbox: tuple[float, float, float, float] | None,
+    title_block_top_y: float,
+    fallback_anchor: tuple[float, float, tuple[float, float, float, float]],
     count: int,
 ) -> list[tuple[float, float]]:
-    """Compute stacked, non-overlapping `(x, y)` coordinates offset from the connector symbol."""
-    min_x, min_y, _max_x, max_y = bbox
-    anchor_x = round(comp_x + min_x, 2)
-    bottom_last_y = comp_y + min_y - _CLEARANCE_UNITS - max(0, count - 1) * _LINE_SPACING_UNITS
+    """Place stacked annotations in the whitespace strictly below the entire page circuit."""
+    if count <= 0:
+        return []
 
-    coords: list[tuple[float, float]] = []
-    if bottom_last_y >= _MIN_SAFE_Y_UNITS:
-        for idx in range(count):
-            y = round(comp_y + min_y - _CLEARANCE_UNITS - idx * _LINE_SPACING_UNITS, 2)
-            coords.append((anchor_x, y))
+    if circuit_bbox is not None:
+        c_min_x, c_min_y, _c_max_x, c_max_y = circuit_bbox
     else:
-        for idx in range(count):
-            y = round(
-                comp_y + max_y + _CLEARANCE_UNITS + (count - 1 - idx) * _LINE_SPACING_UNITS,
-                2,
-            )
-            coords.append((anchor_x, y))
-    return coords
+        comp_x, comp_y, bbox = fallback_anchor
+        c_min_x = comp_x + bbox[0]
+        c_min_y = comp_y + bbox[1]
+        c_max_y = comp_y + bbox[3]
+
+    anchor_x = round(max(_MIN_SAFE_X_UNITS, c_min_x), 2)
+    stack_span = max(0, count - 1) * _LINE_SPACING_UNITS
+    safe_floor_y = (
+        title_block_top_y + _TITLE_BLOCK_MARGIN_UNITS
+        if title_block_top_y > 0.0
+        else _MIN_SAFE_Y_UNITS
+    )
+
+    pref_start_y = c_min_y - _PREFERRED_CLEARANCE_UNITS
+    if (pref_start_y - stack_span) >= safe_floor_y:
+        start_y = pref_start_y
+        return [(anchor_x, round(start_y - idx * _LINE_SPACING_UNITS, 2)) for idx in range(count)]
+
+    # Tighten clearance slightly if it still avoids both the circuit bottom and the title block
+    min_start_y = c_min_y - _MIN_CLEARANCE_UNITS
+    if (min_start_y - stack_span) >= safe_floor_y:
+        available_clearance = (c_min_y - safe_floor_y) - stack_span
+        clearance = min(_PREFERRED_CLEARANCE_UNITS, available_clearance)
+        start_y = c_min_y - clearance
+        return [(anchor_x, round(start_y - idx * _LINE_SPACING_UNITS, 2)) for idx in range(count)]
+
+    # Fallback above the entire circuit bounding box if bottom whitespace is insufficient
+    return [
+        (
+            anchor_x,
+            round(c_max_y + _PREFERRED_CLEARANCE_UNITS + (count - 1 - idx) * _LINE_SPACING_UNITS, 2),
+        )
+        for idx in range(count)
+    ]
 
 
 def render_writeback_js(
     removals: list[WritebackRemoval],
     additions: list[WritebackAddition],
+    *,
+    close_tabs: bool = True,
 ) -> str:
-    """Render an async JLCEDA Pro `invoke` JS script using verified Source APIs."""
+    """Render an async JLCEDA Pro `invoke` JS script with colored annotations and persist barriers."""
     plan_payload = {
+        "closeTabs": close_tabs,
         "removals": [
             {
                 "schematicName": r.schematic_name,
@@ -411,6 +607,8 @@ def render_writeback_js(
         "additions": [
             {
                 "findingId": a.finding_id,
+                "severity": a.severity,
+                "color": a.color,
                 "refdes": a.refdes,
                 "schematicName": a.schematic_name,
                 "pageName": a.page_name,
@@ -424,10 +622,10 @@ def render_writeback_js(
     }
     plan_json = json.dumps(plan_payload, ensure_ascii=False, indent=2)
 
-    return f"""// Auto-generated by BoardLink M5 writeback engine.
-// Verified against JLCEDA Pro v4.1.126 Source APIs:
-// - eda.sch_SourcePrimitiveText.add / remove
-// - eda.sch_SourceDocument.getPersistState / waitForPersistReady
+    return f"""// Auto-generated by BoardLink writeback engine.
+// Verified against JLCEDA Pro v4.1.126:
+// - Remove & base add: eda.sch_SourcePrimitiveText.add / remove + waitForPersistReady
+// - Highlight text color: eda.dmt_EditorControl.openDocument + eda.sch_PrimitiveText.modify({{ textColor }}) + eda.sch_Document.save()
 const PLAN = {plan_json};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -464,17 +662,23 @@ if (!Array.isArray(schematics) || schematics.length === 0) {{
   throw new Error('NO_SCHEMATICS: dmt_Schematic.getAllSchematicsInfo returned empty within 15000ms');
 }}
 
-const validPages = new Set();
+const pageUuidByKey = new Map();
 for (const sch of schematics || []) {{
   for (const pg of sch.page || []) {{
-    validPages.add(`${{sch.name}}::${{pg.name}}`);
+    pageUuidByKey.set(`${{sch.name}}::${{pg.name}}`, pg.uuid);
   }}
 }}
+
+const extractPrimitiveId = (val) => {{
+  if (typeof val === 'string') return val;
+  if (val && typeof val === 'object' && val.primitiveId) return String(val.primitiveId);
+  return '';
+}};
 
 const removed = [];
 for (const item of PLAN.removals) {{
   const pageKey = `${{item.schematicName}}::${{item.pageName}}`;
-  if (!validPages.has(pageKey)) {{
+  if (!pageUuidByKey.has(pageKey)) {{
     throw new Error(`PAGE_NOT_FOUND: ${{pageKey}}`);
   }}
   const res = await eda.sch_SourcePrimitiveText.remove({{
@@ -491,14 +695,15 @@ for (const item of PLAN.removals) {{
   removed.push({{
     schematicName: item.schematicName,
     pageName: item.pageName,
-    primitiveId: res.value || item.primitiveId,
+    primitiveId: extractPrimitiveId(res.value) || item.primitiveId,
   }});
 }}
 
 const added = [];
+const addedByPage = new Map();
 for (const item of PLAN.additions) {{
   const pageKey = `${{item.schematicName}}::${{item.pageName}}`;
-  if (!validPages.has(pageKey)) {{
+  if (!pageUuidByKey.has(pageKey)) {{
     throw new Error(`PAGE_NOT_FOUND: ${{pageKey}}`);
   }}
   const res = await eda.sch_SourcePrimitiveText.add({{
@@ -515,16 +720,25 @@ for (const item of PLAN.additions) {{
     const msg = res && res.error ? res.error.message : 'add failed';
     throw new Error(`ADD_FAILED [${{code}}]: ${{msg}} (finding=${{item.findingId}})`);
   }}
-  added.push({{
+  const primId = extractPrimitiveId(res.value);
+  if (!primId) {{
+    throw new Error(`ADD_MISSING_ID: missing primitiveId for finding=${{item.findingId}}`);
+  }}
+  const record = {{
     findingId: item.findingId,
+    severity: item.severity,
+    color: item.color,
     refdes: item.refdes,
     schematicName: item.schematicName,
     pageName: item.pageName,
-    primitiveId: res.value,
+    primitiveId: primId,
     x: item.x,
     y: item.y,
     text: item.text,
-  }});
+  }};
+  added.push(record);
+  if (!addedByPage.has(pageKey)) addedByPage.set(pageKey, []);
+  addedByPage.get(pageKey).push(record);
 }}
 
 const stateBeforeWait = await eda.sch_SourceDocument.getPersistState({{ projectId }});
@@ -548,6 +762,98 @@ if (!persistRes || !persistRes.ok) {{
   const msg = persistRes && persistRes.error ? persistRes.error.message : 'waitForPersistReady failed';
   throw new Error(`PERSIST_ERROR [${{code}}]: ${{msg}}`);
 }}
+
+// Apply highlight colors per page via canvas modify + save (preserves Source schema validity)
+const styledPages = [];
+if (addedByPage.size > 0) {{
+  await sleep(800);
+}}
+for (const [pageKey, pageItems] of addedByPage.entries()) {{
+  const pageUuid = pageUuidByKey.get(pageKey);
+  let tabId = await eda.dmt_EditorControl.openDocument(pageUuid);
+  if (!tabId || !(await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000))) {{
+    throw new Error(`DOC_OPEN_FAILED: unable to ready document ${{pageKey}} (${{pageUuid}})`);
+  }}
+  await eda.dmt_EditorControl.activateDocument(tabId);
+  await sleep(250);
+  const expectedIds = pageItems.map((rec) => rec.primitiveId);
+  let allPresent = false;
+  for (let syncTry = 0; syncTry < 10; syncTry += 1) {{
+    if (eda.sch_Document && eda.sch_Document.waitForAllDocsConsistent) {{
+      await eda.sch_Document.waitForAllDocsConsistent({{ timeoutMs: 15000 }});
+    }}
+    const presentSet = new Set(
+      (await eda.sch_PrimitiveText.getAll()).map((t) => t.getState_PrimitiveId())
+    );
+    if (expectedIds.every((id) => presentSet.has(id))) {{
+      allPresent = true;
+      break;
+    }}
+    if (syncTry === 3 && PLAN.closeTabs) {{
+      await eda.dmt_EditorControl.closeDocument(tabId);
+      await sleep(400);
+      tabId = await eda.dmt_EditorControl.openDocument(pageUuid);
+      if (!tabId || !(await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000))) {{
+        throw new Error(`DOC_REOPEN_FAILED: unable to ready document ${{pageKey}} (${{pageUuid}})`);
+      }}
+      await eda.dmt_EditorControl.activateDocument(tabId);
+    }}
+    await sleep(350);
+  }}
+  if (!allPresent) {{
+    const visibleIds = (await eda.sch_PrimitiveText.getAll()).map((t) =>
+      t.getState_PrimitiveId()
+    );
+    throw new Error(
+      `SYNC_MISSING_PRIMITIVES on ${{pageKey}}: expected=${{expectedIds.join(',')}} visible=${{visibleIds.join(',')}}`
+    );
+  }}
+  for (const rec of pageItems) {{
+    if (!rec.color) continue;
+    let mod = null;
+    for (let attempt = 0; attempt < 10; attempt += 1) {{
+      const curDoc =
+        eda.dmt_SelectControl && eda.dmt_SelectControl.getCurrentDocumentInfo
+          ? await eda.dmt_SelectControl.getCurrentDocumentInfo()
+          : null;
+      if (!curDoc || curDoc.uuid !== pageUuid) {{
+        await eda.dmt_EditorControl.activateDocument(tabId);
+        await sleep(250);
+      }}
+      mod = await eda.sch_PrimitiveText.modify(rec.primitiveId, {{ textColor: rec.color }});
+      if (mod) break;
+      await sleep(300);
+    }}
+    if (!mod) {{
+      const curDoc =
+        eda.dmt_SelectControl && eda.dmt_SelectControl.getCurrentDocumentInfo
+          ? await eda.dmt_SelectControl.getCurrentDocumentInfo()
+          : null;
+      const visibleIds = (await eda.sch_PrimitiveText.getAll()).map((t) =>
+        t.getState_PrimitiveId()
+      );
+      throw new Error(
+        `COLOR_MODIFY_FAILED: ${{rec.primitiveId}} on ${{pageKey}} (curDoc=${{curDoc && curDoc.uuid}}, visible=${{visibleIds.join(',')}})`
+      );
+    }}
+  }}
+  const saved = await eda.sch_Document.save();
+  if (!saved) {{
+    throw new Error(`DOC_SAVE_FAILED: ${{pageKey}}`);
+  }}
+  await eda.sch_SourceDocument.waitForPersistReady({{ projectId, timeoutMs: 30000 }});
+  await sleep(400);
+  if (PLAN.closeTabs) {{
+    await eda.dmt_EditorControl.closeDocument(tabId);
+    await sleep(200);
+  }}
+  styledPages.push({{ pageKey, count: pageItems.length, saved }});
+}}
+if (styledPages.length > 0) {{
+  await eda.sch_SourceDocument.waitForPersistReady({{ projectId, timeoutMs: 30000 }});
+  await sleep(600);
+}}
+
 const stateAfterWait = await eda.sch_SourceDocument.getPersistState({{ projectId }});
 
 return {{
@@ -556,6 +862,7 @@ return {{
   addedCount: added.length,
   removed,
   added,
+  styledPages,
   persistBefore: stateBeforeWait && stateBeforeWait.ok ? stateBeforeWait.value : stateBeforeWait,
   persistResult: persistRes.value,
   persistAfter: stateAfterWait && stateAfterWait.ok ? stateAfterWait.value : stateAfterWait,
@@ -568,11 +875,23 @@ def _sanitize_slug(text: str) -> str:
     return cleaned.strip("_") or "project"
 
 
+def _sidecar_dir(report_path: Path | None) -> Path:
+    if report_path is not None:
+        return (report_path.parent / ".boardlink_writeback").resolve()
+    return (Path(tempfile.gettempdir()) / "boardlink_writeback").resolve()
+
+
+def _resolve_clean_only_projects(project_path: str | Path) -> dict[Path, Path]:
+    s_root, s_manifest = _resolve_project_paths(project_path)
+    return {s_root: s_manifest}
+
+
 def execute_writeback(
     *,
-    report_path: str | Path | None,
-    mating_path: str | Path,
-    out_project: str | Path,
+    report_path: str | Path | None = None,
+    mating_path: str | Path | None = None,
+    project_path: str | Path | None = None,
+    out_project: str | Path | None = None,
     dry_run: bool = False,
     clean: bool = False,
     side: str = "both",
@@ -581,17 +900,17 @@ def execute_writeback(
     timeout_sec: int = 120,
     bridge: EdaCliBridge | None = None,
 ) -> dict[str, Any]:
-    """Execute gated, Copy-on-Write, idempotent schematic annotation writeback."""
+    """Execute gated, in-place (default) or Copy-on-Write, colored schematic writeback."""
     if report_path is None and not clean:
         raise ValueError("必须提供 --report（除非仅执行 --clean 清理模式）。")
+    if bool(mating_path) == bool(project_path):
+        raise ValueError("必须且只能提供 --mating 或 --project 之一。")
     if side not in ("both", "a", "b"):
         raise ValueError(f"不支持的 --side 取值: {side!r}（仅支持 both / a / b）")
 
-    mating_cfg = load_mating_config(mating_path)
-    out_dir = Path(out_project).resolve()
-
-    if report_path is not None:
-        r_path = Path(report_path).resolve()
+    in_place = out_project is None
+    r_path = Path(report_path).resolve() if report_path is not None else None
+    if r_path is not None:
         if not r_path.is_file():
             raise FileNotFoundError(f"未找到审查报告文件: {r_path}")
         report_data = json.loads(r_path.read_text(encoding="utf-8"))
@@ -599,7 +918,6 @@ def execute_writeback(
             raise ValueError(f"审查报告顶层必须为 JSON 对象: {r_path}")
         eligible_findings, gating = filter_writeback_findings(report_data)
     else:
-        r_path = None
         eligible_findings = []
         gating = {
             "total_findings": 0,
@@ -609,41 +927,59 @@ def execute_writeback(
             "skipped_finding_ids": [],
         }
 
-    # Group mating entries by unique source project root
-    entries_by_conn = {entry.spec.connection_id: entry for entry in mating_cfg.entries}
-    source_projects: dict[Path, Path] = {}
-    for entry in mating_cfg.entries:
-        for p in (entry.board_a, entry.board_b):
-            s_root, s_manifest = _resolve_project_paths(p)
-            source_projects[s_root] = s_manifest
+    mating_cfg: MatingConfig | None = None
+    if mating_path is not None:
+        mating_cfg = load_mating_config(mating_path)
+    elif eligible_findings:
+        assert project_path is not None
+        mating_cfg = discover_mating_config(project_path)
+        if not mating_cfg.entries and mating_cfg.ambiguities:
+            raise ValueError(
+                "工程存在多组同规格接插件候选歧义，无法自动定位标注锚点，请改用 --mating 显式指定。"
+            )
 
+    source_projects: dict[Path, Path] = {}
+    if mating_cfg is not None:
+        for entry in mating_cfg.entries:
+            for p in (entry.board_a, entry.board_b):
+                s_root, s_manifest = _resolve_project_paths(p)
+                source_projects[s_root] = s_manifest
+    else:
+        assert project_path is not None
+        source_projects = _resolve_clean_only_projects(project_path)
+
+    artifact_dir = Path(out_project).resolve() if out_project is not None else _sidecar_dir(r_path)
     multi_project = len(source_projects) > 1
     project_plans: dict[Path, WritebackProjectPlan] = {}
 
     for s_root, s_manifest in sorted(source_projects.items()):
-        target_copy_dir = (
-            out_dir / _sanitize_slug(s_manifest.stem) if multi_project else out_dir
-        )
-        _validate_copy_target(s_root, target_copy_dir)
-
-        if dry_run:
-            # Never copy or mutate projects in dry-run; inspect existing copy if present, else source.
-            existing_copy_manifests = (
-                sorted(target_copy_dir.glob("*.eprj3")) if target_copy_dir.is_dir() else []
-            )
-            inspect_root = target_copy_dir if existing_copy_manifests else s_root
-            inspect_manifest = (
-                existing_copy_manifests[0] if existing_copy_manifests else s_manifest
-            )
-            copy_root = target_copy_dir
-            copy_manifest = target_copy_dir / s_manifest.name
-        else:
-            copy_root, copy_manifest = prepare_project_copy(s_root, target_copy_dir)
-            inspect_root, inspect_manifest = copy_root, copy_manifest
-
         suffix = f"_{_sanitize_slug(s_manifest.stem)}" if multi_project else ""
-        manifest_json_path = out_dir / f"boardlink_writeback_manifest{suffix}.json"
-        script_js_path = out_dir / f"boardlink_writeback_script{suffix}.js"
+        manifest_json_path = artifact_dir / f"boardlink_writeback_manifest{suffix}.json"
+        script_js_path = artifact_dir / f"boardlink_writeback_script{suffix}.js"
+
+        if in_place:
+            _validate_inplace_target(s_root)
+            copy_root = s_root
+            copy_manifest = s_manifest
+        else:
+            out_dir = Path(out_project).resolve()
+            target_copy_dir = (
+                out_dir / _sanitize_slug(s_manifest.stem) if multi_project else out_dir
+            )
+            _validate_copy_target(s_root, target_copy_dir)
+            if dry_run:
+                existing_copy_manifests = (
+                    sorted(target_copy_dir.glob("*.eprj3")) if target_copy_dir.is_dir() else []
+                )
+                copy_root = target_copy_dir
+                copy_manifest = (
+                    existing_copy_manifests[0]
+                    if existing_copy_manifests
+                    else target_copy_dir / s_manifest.name
+                )
+            else:
+                copy_root, copy_manifest = prepare_project_copy(s_root, target_copy_dir)
+
         project_plans[s_root] = WritebackProjectPlan(
             source_root=s_root,
             source_manifest=s_manifest,
@@ -651,13 +987,15 @@ def execute_writeback(
             copy_manifest=copy_manifest,
             manifest_json_path=manifest_json_path,
             script_js_path=script_js_path,
+            in_place=in_place,
         )
-        # Attach parsed pages temporarily in a separate dict below
-        _ = inspect_root, inspect_manifest
 
     pages_by_source: dict[Path, list[TargetPageInfo]] = {}
     for s_root, plan in project_plans.items():
-        if dry_run:
+        if in_place:
+            inspect_root = s_root
+            inspect_manifest = plan.source_manifest
+        elif dry_run:
             existing_copy_manifests = (
                 sorted(plan.copy_root.glob("*.eprj3")) if plan.copy_root.is_dir() else []
             )
@@ -684,11 +1022,13 @@ def execute_writeback(
                     )
                 )
 
-    # 2. Plan additions per (source_project, schematic_name, page_name, refdes)
+    # 2. Plan additions grouped per schematic page so all annotations sit cleanly below the full circuit
     if eligible_findings:
-        grouped_targets: dict[
-            tuple[Path, str, str, str, str],
-            tuple[TargetPageInfo, list[dict[str, Any]]],
+        assert mating_cfg is not None
+        entries_by_conn = {entry.spec.connection_id: entry for entry in mating_cfg.entries}
+        grouped_pages: dict[
+            tuple[Path, str, str],
+            tuple[TargetPageInfo, list[tuple[dict[str, Any], str, str]]],
         ] = {}
         seen_anchor_finding: set[tuple[Path, str, str, str, str]] = set()
 
@@ -727,34 +1067,32 @@ def execute_writeback(
                     continue
                 seen_anchor_finding.add(dedup_key)
 
-                grp_key = (
-                    s_root,
-                    page.schematic_name,
-                    page.page_name,
-                    board_name or "",
-                    refdes,
+                page_grp_key = (s_root, page.schematic_name, page.page_name)
+                if page_grp_key not in grouped_pages:
+                    grouped_pages[page_grp_key] = (page, [])
+                grouped_pages[page_grp_key][1].append(
+                    (finding, board_name or page.board_title or "", refdes)
                 )
-                if grp_key not in grouped_targets:
-                    grouped_targets[grp_key] = (page, [])
-                grouped_targets[grp_key][1].append(finding)
 
-        for (s_root, _sch, _pg, board_label, refdes), (page, findings_list) in grouped_targets.items():
-            comp_x, comp_y, bbox = page.connectors[refdes]
-            coords = _layout_annotations_for_anchor(
-                comp_x=comp_x,
-                comp_y=comp_y,
-                bbox=bbox,
-                count=len(findings_list),
+        for (s_root, _sch, _pg), (page, items_list) in grouped_pages.items():
+            fallback_ref = items_list[0][2]
+            fallback_anchor = page.connectors[fallback_ref]
+            coords = _layout_annotations_for_page(
+                circuit_bbox=page.circuit_bbox,
+                title_block_top_y=page.title_block_top_y,
+                fallback_anchor=fallback_anchor,
+                count=len(items_list),
             )
             plan = project_plans[s_root]
-            for finding, (ax, ay) in zip(findings_list, coords):
+            for (finding, board_label, refdes), (ax, ay) in zip(items_list, coords):
+                severity = str(finding.get("severity") or "").upper()
                 plan.additions.append(
                     WritebackAddition(
                         finding_id=str(finding.get("id") or ""),
                         verdict=str(finding.get("verdict") or "").upper(),
-                        severity=str(finding.get("severity") or "").upper(),
+                        severity=severity,
                         connection_id=str(finding.get("connection_id") or ""),
-                        board_name=board_label or page.board_title or "",
+                        board_name=board_label,
                         refdes=refdes,
                         schematic_name=page.schematic_name,
                         page_name=page.page_name,
@@ -763,11 +1101,11 @@ def execute_writeback(
                         x=ax,
                         y=ay,
                         rotation=0.0,
+                        color=color_for_severity(severity),
                     )
                 )
 
-    # Track touched `.esch2` paths (converting source paths to copy paths during dry-run if needed)
-    for s_root, plan in project_plans.items():
+    for plan in project_plans.values():
         touched: set[Path] = set()
         for r in plan.removals:
             touched.add(Path(r.esch2_path))
@@ -775,8 +1113,7 @@ def execute_writeback(
             touched.add(Path(a.esch2_path))
         plan.modified_esch2_files = sorted(touched)
 
-    # Persist dry-run / execution artifacts under `--out-project`
-    out_dir.mkdir(parents=True, exist_ok=True)
+    artifact_dir.mkdir(parents=True, exist_ok=True)
     generated_manifests: list[str] = []
     generated_scripts: list[str] = []
 
@@ -784,12 +1121,14 @@ def execute_writeback(
         manifest_payload = {
             "schema_version": "1.0",
             "dry_run": dry_run,
+            "in_place": plan.in_place,
             "clean": clean,
             "side": side,
             "report_path": to_posix_path(r_path) if r_path else None,
-            "mating_path": to_posix_path(mating_path),
+            "mating_path": to_posix_path(mating_path) if mating_path else None,
+            "project_path": to_posix_path(project_path) if project_path else None,
             "source_project": to_posix_path(plan.source_manifest),
-            "target_project_copy": to_posix_path(plan.copy_manifest),
+            "target_project": to_posix_path(plan.copy_manifest),
             "gating": gating,
             "removals": [asdict(r) for r in plan.removals],
             "additions": [asdict(a) for a in plan.additions],
@@ -805,14 +1144,20 @@ def execute_writeback(
 
     total_removed = sum(len(p.removals) for p in project_plans.values())
     total_written = sum(len(p.additions) for p in project_plans.values())
+    target_project_label = (
+        to_posix_path(next(iter(project_plans.values())).copy_root)
+        if in_place and len(project_plans) == 1
+        else to_posix_path(artifact_dir)
+    )
 
     if dry_run:
         return {
             "ok": True,
             "mode": "dry_run",
+            "write_target_mode": "in_place" if in_place else "copy_on_write",
             "clean": clean,
             "side": side,
-            "out_project": to_posix_path(out_dir),
+            "out_project": target_project_label,
             "gating": gating,
             "annotations_to_remove": total_removed,
             "annotations_to_write": total_written,
@@ -821,7 +1166,9 @@ def execute_writeback(
             "projects": [
                 {
                     "source_project": to_posix_path(p.source_manifest),
+                    "target_project": to_posix_path(p.copy_manifest),
                     "target_copy": to_posix_path(p.copy_manifest),
+                    "in_place": p.in_place,
                     "removals": [asdict(r) for r in p.removals],
                     "additions": [asdict(a) for a in p.additions],
                 }
@@ -844,23 +1191,45 @@ def execute_writeback(
         has_ops = bool(plan.removals or plan.additions)
         invoke_result: dict[str, Any] | None = None
         session_id: str | None = None
+        session_origin: str | None = None
+        reused_user_session = False
 
         if has_ops:
-            open_info = active_bridge.open_project(
-                plan.copy_manifest,
-                headless=headless,
-                timeout_sec=timeout_sec,
+            active_sess = active_bridge.find_active_project_session(
+                plan.copy_manifest, prefer_origin="user"
             )
-            session_id = str(open_info["sessionId"])
-            try:
+            if active_sess and str(active_sess.get("origin") or "") == "user":
+                # Live desktop user window supports direct WYSIWYG writeback; never close it or its tabs.
+                session_id = str(active_sess["sessionId"])
+                session_origin = "user"
+                reused_user_session = True
+                plan.script_js_path.write_text(
+                    render_writeback_js(plan.removals, plan.additions, close_tabs=False),
+                    encoding="utf-8",
+                )
                 invoke_env = active_bridge.invoke_code_file(
                     session_id,
                     plan.script_js_path,
                     timeout_ms=max(60000, timeout_sec * 1000),
                 )
                 invoke_result = invoke_env.get("value")
-            finally:
-                active_bridge.close_session(session_id, destroy=True)
+            else:
+                open_info = active_bridge.open_project(
+                    plan.copy_manifest,
+                    headless=headless,
+                    timeout_sec=timeout_sec,
+                )
+                session_id = str(open_info["sessionId"])
+                session_origin = "cli"
+                try:
+                    invoke_env = active_bridge.invoke_code_file(
+                        session_id,
+                        plan.script_js_path,
+                        timeout_ms=max(60000, timeout_sec * 1000),
+                    )
+                    invoke_result = invoke_env.get("value")
+                finally:
+                    active_bridge.close_session(session_id, destroy=True)
 
         validations: list[dict[str, Any]] = []
         for esch2_file in plan.modified_esch2_files:
@@ -873,8 +1242,12 @@ def execute_writeback(
         project_results.append(
             {
                 "source_project": to_posix_path(plan.source_manifest),
+                "target_project": to_posix_path(plan.copy_manifest),
                 "copy_project": to_posix_path(plan.copy_manifest),
+                "in_place": plan.in_place,
                 "session_id": session_id,
+                "session_origin": session_origin,
+                "reused_user_session": reused_user_session,
                 "executed_cli": has_ops,
                 "annotations_removed": len(plan.removals),
                 "annotations_written": len(plan.additions),
@@ -887,9 +1260,10 @@ def execute_writeback(
     return {
         "ok": overall_ok,
         "mode": "live",
+        "write_target_mode": "in_place" if in_place else "copy_on_write",
         "clean": clean,
         "side": side,
-        "out_project": to_posix_path(out_dir),
+        "out_project": target_project_label,
         "gating": gating,
         "annotations_removed": total_removed,
         "annotations_written": total_written,
@@ -903,10 +1277,13 @@ def execute_writeback(
 __all__ = [
     "ALLOWED_WRITEBACK_VERDICTS",
     "BOARDLINK_TEXT_PREFIX",
+    "DEFAULT_ANNOTATION_COLOR",
+    "SEVERITY_COLOR_MAP",
     "TargetPageInfo",
     "WritebackAddition",
     "WritebackProjectPlan",
     "WritebackRemoval",
+    "color_for_severity",
     "execute_writeback",
     "filter_writeback_findings",
     "prepare_project_copy",

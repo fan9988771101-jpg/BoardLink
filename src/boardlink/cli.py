@@ -549,14 +549,17 @@ def _cmd_review(args: argparse.Namespace) -> int:
 
 
 def _cmd_writeback(args: argparse.Namespace) -> int:
-    """Write gated (`DETERMINISTIC` / `CONFIRMED`) findings back to a `.eprj3` schematic copy."""
+    """Write gated (`DETERMINISTIC` / `CONFIRMED`) findings back to a `.eprj3` schematic."""
     try:
         if not args.report and not args.clean:
             raise ValueError("必须提供 --report 审查报告路径（或仅传入 --clean 执行清理）。")
+        if bool(args.mating) == bool(args.project):
+            raise ValueError("必须且只能提供 --mating 或 --project 之一。")
         headless = str(args.headless).lower() != "false"
         result = execute_writeback(
             report_path=args.report,
             mating_path=args.mating,
+            project_path=args.project,
             out_project=args.out_project,
             dry_run=bool(args.dry_run),
             clean=bool(args.clean),
@@ -787,7 +790,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_wb = sub.add_parser(
         "writeback",
-        help="通过 lceda-pro CLI 将已确认（DETERMINISTIC/CONFIRMED）缺陷写回 .eprj3 副本原理图并做格式校验",
+        help="通过 lceda-pro CLI 将已确认（DETERMINISTIC/CONFIRMED）缺陷写回 .eprj3 原理图（默认原地写回）并做格式校验",
     )
     p_wb.add_argument(
         "--report",
@@ -796,13 +799,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_wb.add_argument(
         "--mating",
-        required=True,
-        help="mating.json 配置文件路径",
+        default=None,
+        help="mating.json 配置文件路径（与 --project 二选一）",
+    )
+    p_wb.add_argument(
+        "--project",
+        default=None,
+        help="单工程多板 .eprj3 目录或清单路径（免手写 mating.json；支持 --clean 一键清理）",
     )
     p_wb.add_argument(
         "--out-project",
-        required=True,
-        help="Copy-on-Write 目标工程副本输出目录（严禁指向源工程或 cases/ 目录）",
+        default=None,
+        help="可选：Copy-on-Write 目标副本输出目录（省略时默认原地写回原工程；严禁对 cases/ 目录原地写回）",
     )
     p_wb.add_argument(
         "--dry-run",
