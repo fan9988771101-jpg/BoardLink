@@ -9,7 +9,15 @@ import shutil
 import sys
 
 from boardlink import __version__
+from boardlink.geometry import (
+    FpcCableType,
+    FpcContactSide,
+    MatingMode,
+    MatingSpec,
+    mate_boards,
+)
 from boardlink.parser import parse_eprj3
+from boardlink.rules import check_physical_mating
 
 
 def _cmd_doctor() -> int:
@@ -87,6 +95,43 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mate(args: argparse.Namespace) -> int:
+    """Run deterministic geometric mating and physical mismatch rules on two `.eprj3` boards."""
+    try:
+        board_a = parse_eprj3(args.board_a, require_pcb=True)
+        board_b = parse_eprj3(args.board_b, require_pcb=True)
+        spec = MatingSpec(
+            connection_id=args.connection_id or f"{args.ref_a}_{args.ref_b}",
+            board_a_ref=args.ref_a,
+            board_b_ref=args.ref_b,
+            mode=MatingMode(args.mode),
+            rotation_offset_deg=args.rotation_offset,
+            flip_axis=args.flip_axis,
+            anchor_pin_a=args.anchor_pin_a,
+            anchor_pin_b=args.anchor_pin_b,
+            contact_a=FpcContactSide(args.contact_a) if args.contact_a else None,
+            contact_b=FpcContactSide(args.contact_b) if args.contact_b else None,
+            cable_type=FpcCableType(args.cable_type) if args.cable_type else None,
+            pitch_tolerance_mm=args.pitch_tolerance,
+            pad_tolerance_mm=args.pad_tolerance,
+        )
+        mating = mate_boards(
+            board_a,
+            board_b,
+            spec,
+            include_context=args.include_context,
+        )
+    except (ValueError, KeyError, FileNotFoundError) as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+    findings = check_physical_mating(mating)
+    payload = mating.to_dict(include_context=args.include_context)
+    payload["findings"] = [f.to_dict() for f in findings]
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boardlink",
@@ -121,6 +166,67 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="以 JSON 格式输出完整解析结果",
     )
+
+    p_mate = sub.add_parser(
+        "mate", help="执行双板接插件 3D 刚体/FPC 确定性几何映射与物理防呆预检"
+    )
+    p_mate.add_argument("--board-a", required=True, help="Board A 的 .eprj3 工程目录或清单路径")
+    p_mate.add_argument("--ref-a", required=True, help="Board A 目标接插件位号（如 J1）")
+    p_mate.add_argument("--board-b", required=True, help="Board B 的 .eprj3 工程目录或清单路径")
+    p_mate.add_argument("--ref-b", required=True, help="Board B 目标接插件位号（如 J2）")
+    p_mate.add_argument(
+        "--mode",
+        required=True,
+        choices=[m.value for m in MatingMode],
+        help="物理对接模式",
+    )
+    p_mate.add_argument("--connection-id", help="连接关系 ID（默认 <ref_a>_<ref_b>）")
+    p_mate.add_argument(
+        "--rotation-offset",
+        type=float,
+        default=0.0,
+        help="板对板平面相对旋转角（度，逆时针为正，默认 0.0）",
+    )
+    p_mate.add_argument(
+        "--flip-axis",
+        choices=["y", "x"],
+        default="y",
+        help="b2b_face_to_face 翻面轴：y 表示 x->-x（默认），x 表示 y->-y",
+    )
+    p_mate.add_argument("--anchor-pin-a", help="可选：Board A 锚点引脚号")
+    p_mate.add_argument("--anchor-pin-b", help="可选：Board B 锚点引脚号")
+    p_mate.add_argument(
+        "--contact-a",
+        choices=[c.value for c in FpcContactSide],
+        help="FPC 模式：Board A 座子接触面",
+    )
+    p_mate.add_argument(
+        "--contact-b",
+        choices=[c.value for c in FpcContactSide],
+        help="FPC 模式：Board B 座子接触面",
+    )
+    p_mate.add_argument(
+        "--cable-type",
+        choices=[t.value for t in FpcCableType],
+        help="FPC 模式：排线类型",
+    )
+    p_mate.add_argument(
+        "--pitch-tolerance",
+        type=float,
+        default=0.05,
+        help="Pitch 物理匹配容差（mm，默认 0.05）",
+    )
+    p_mate.add_argument(
+        "--pad-tolerance",
+        type=float,
+        default=0.25,
+        help="刚体对齐焊盘距离容差（mm，默认 0.25）",
+    )
+    p_mate.add_argument(
+        "--include-context",
+        action="store_true",
+        help="在输出的 pin_pairs 中附带双端局部子电路上下文",
+    )
     return parser
 
 
@@ -133,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_dump(args)
     if args.command == "inspect":
         return _cmd_inspect(args)
+    if args.command == "mate":
+        return _cmd_mate(args)
     parser.print_help()
     return 0
 
