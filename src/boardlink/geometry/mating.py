@@ -465,6 +465,8 @@ def mate_boards(
     include_context: bool = False,
 ) -> MatingResult:
     """Mate two `ParsedBoard` instances according to `MatingSpec`."""
+    from boardlink.context import extract_pin_subcircuit_context
+
     board_a.validate_pcb_netlist()
     board_b.validate_pcb_netlist()
 
@@ -472,12 +474,20 @@ def mate_boards(
     conn_b = board_b.get_component(spec.board_b_ref).to_connector_spec(board_b.name)
 
     ctx_a = (
-        (lambda pin_num: board_a.extract_pin_context(spec.board_a_ref, pin_num))
+        (
+            lambda pin_num: extract_pin_subcircuit_context(
+                board_a, spec.board_a_ref, pin_num, include_legacy_peers=True
+            )
+        )
         if include_context
         else None
     )
     ctx_b = (
-        (lambda pin_num: board_b.extract_pin_context(spec.board_b_ref, pin_num))
+        (
+            lambda pin_num: extract_pin_subcircuit_context(
+                board_b, spec.board_b_ref, pin_num, include_legacy_peers=True
+            )
+        )
         if include_context
         else None
     )
