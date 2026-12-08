@@ -1,13 +1,15 @@
 {
   "case_name": "case3_mixed_signal",
-  "description": "3.3V 主控板与 5V 外设板单排针对插（5V/3.3V 跨压域 GPIO 直连 + I2C 双端漏上拉 + 正常引脚零误报）",
-  "board_a": "./board_a_mcu_3v3",
-  "board_b": "./board_b_periph_5v",
+  "description": "3.3V STM32 主控板与 +5V PCF8574 外设板 1x6 单排针对插（确定性阶段 0 误报；CTRL_SIG 3.3V<->+5V 跨压域与 I2C 双端漏上拉留给 M4 语义审查）",
+  "board_a": "./project",
+  "board_b": "./project",
+  "board_a_name": "Board1",
+  "board_b_name": "Board2",
   "connections": [
     {
       "connection_id": "conn_mixed_hdr",
-      "board_a_ref": "J1",
-      "board_b_ref": "J1",
+      "board_a_ref": "H1",
+      "board_b_ref": "H2",
       "mode": "b2b_same_orientation",
       "rotation_offset_deg": 0.0,
       "pitch_tolerance_mm": 0.03,

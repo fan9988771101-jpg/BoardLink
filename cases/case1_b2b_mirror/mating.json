@@ -1,15 +1,17 @@
 {
   "case_name": "case1_b2b_mirror",
-  "description": "核心板与扩展底板 2x5 双排针面对面直插未镜像（奇偶列整排互换，引发 3V3<->GND 短路与 UART/SPI/I2C 信号错位）",
-  "board_a": "./board_a_core",
-  "board_b": "./board_b_base",
+  "description": "核心板与扩展底板 2x5 双排针面对面直插未镜像（奇偶列整排互换，引发 3V3<->GND 短路与 SPI/UART/I2C 信号错位）",
+  "board_a": "./project",
+  "board_b": "./project",
+  "board_a_name": "CASE1_1",
+  "board_b_name": "CASE1_2",
   "connections": [
     {
       "connection_id": "conn_b2b_main",
-      "board_a_ref": "J1",
-      "board_b_ref": "J2",
+      "board_a_ref": "H1",
+      "board_b_ref": "H1",
       "mode": "b2b_face_to_face",
-      "rotation_offset_deg": 0.0,
+      "rotation_offset_deg": 180.0,
       "flip_axis": "y",
       "pitch_tolerance_mm": 0.03,
       "pad_tolerance_mm": 0.15
