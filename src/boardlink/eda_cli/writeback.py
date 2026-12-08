@@ -789,7 +789,7 @@ for (const [pageKey, pageItems] of addedByPage.entries()) {{
       allPresent = true;
       break;
     }}
-    if (syncTry === 3 && PLAN.closeTabs) {{
+    if (syncTry === 3 || syncTry === 7) {{
       await eda.dmt_EditorControl.closeDocument(tabId);
       await sleep(400);
       tabId = await eda.dmt_EditorControl.openDocument(pageUuid);

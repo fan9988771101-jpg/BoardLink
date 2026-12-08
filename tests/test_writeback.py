@@ -519,3 +519,7 @@ def test_user_session_reuse_never_closes_user_session(tmp_path: Path) -> None:
     assert res["projects"][0]["session_id"] == "user-live-001"
     assert res["projects"][0]["session_origin"] == "user"
     assert res["projects"][0]["reused_user_session"] is True
+    script_js = Path(res["script_files"][0]).read_text(encoding="utf-8")
+    assert '"closeTabs": false' in script_js
+    assert "if (syncTry === 3 || syncTry === 7)" in script_js
+    assert "if (PLAN.closeTabs)" in script_js
