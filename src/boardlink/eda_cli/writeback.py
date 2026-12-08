@@ -430,18 +430,40 @@ def render_writeback_js(
 // - eda.sch_SourceDocument.getPersistState / waitForPersistReady
 const PLAN = {plan_json};
 
-const ready = await eda.dmt_Project.waitForReady(undefined, 60000);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let projectInfo = null;
+for (let elapsed = 0; elapsed < 30000; elapsed += 300) {{
+  const info = await eda.dmt_Project.getCurrentProjectInfo();
+  if (info && info.uuid) {{
+    projectInfo = info;
+    break;
+  }}
+  await sleep(300);
+}}
+if (!projectInfo || !projectInfo.uuid) {{
+  throw new Error('NO_CURRENT_PROJECT: dmt_Project.getCurrentProjectInfo returned empty within 30000ms');
+}}
+const projectId = projectInfo.uuid;
+
+const ready = await eda.dmt_Project.waitForReady(projectId, 60000);
 if (!ready) {{
   throw new Error('PROJECT_NOT_READY: dmt_Project.waitForReady returned false');
 }}
 
-const projectInfo = await eda.dmt_Project.getCurrentProjectInfo();
-if (!projectInfo || !projectInfo.uuid) {{
-  throw new Error('NO_CURRENT_PROJECT: dmt_Project.getCurrentProjectInfo returned empty');
+let schematics = [];
+for (let elapsed = 0; elapsed < 15000; elapsed += 300) {{
+  const items = await eda.dmt_Schematic.getAllSchematicsInfo();
+  if (Array.isArray(items) && items.length > 0) {{
+    schematics = items;
+    break;
+  }}
+  await sleep(300);
 }}
-const projectId = projectInfo.uuid;
+if (!Array.isArray(schematics) || schematics.length === 0) {{
+  throw new Error('NO_SCHEMATICS: dmt_Schematic.getAllSchematicsInfo returned empty within 15000ms');
+}}
 
-const schematics = await eda.dmt_Schematic.getAllSchematicsInfo();
 const validPages = new Set();
 for (const sch of schematics || []) {{
   for (const pg of sch.page || []) {{
