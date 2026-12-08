@@ -6,6 +6,20 @@
 
 ---
 
+## 实拍效果：原地深红批注写回前后对比（Case 3 实录）
+
+> 复用桌面已打开的嘉立创 EDA 专业版实时窗口原地写回，深红高亮（`#D92B2B`）自动排布于电路下方留白区、零压线、不修改原网表；改图完成后支持 `--clean` 一键无痕销项。
+
+| `Schematic2`（外设板）写回前 | `Schematic2`（外设板）红字写回后 |
+| :---: | :---: |
+| ![Schematic2 写回前](docs/evidence/case3_mixed_signal/sch2_before.png) | ![Schematic2 红字写回后](docs/evidence/case3_mixed_signal/sch2_after_red_annotations.png) |
+
+**`Schematic1`（STM32 主控板）跨板同步红字写回实拍：**
+
+![Schematic1 跨板同步红字写回](docs/evidence/case3_mixed_signal/sch1_after_red_annotations.png)
+
+---
+
 ## 为什么需要 BoardLink？
 
 传统 EDA 的 ERC 只能检查**单个工程内部**的电气连接。一旦进入模块化硬件开发（如 **核心板 + 扩展底板**、**主控板 + 采集/显示子板**、**FPC 排线板间互联**），单板工具就彻底失去了跨板视野，首板打样中最惨痛、最高频的翻车往往发生在“两块板扣在一起的那一刻”：
