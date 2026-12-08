@@ -11,6 +11,11 @@ import sys
 from pathlib import Path
 
 from boardlink import __version__
+from boardlink.adjudicator import (
+    adjudicate_reviews,
+    load_mate_result,
+    render_audit_report_markdown,
+)
 from boardlink.context import enrich_pin_pairs_context
 from boardlink.geometry import (
     FpcCableType,
@@ -21,7 +26,11 @@ from boardlink.geometry import (
     mate_boards,
 )
 from boardlink.parser import parse_eprj3
-from boardlink.reviewers.schema import REVIEWER_OUTPUT_JSON_SCHEMA
+from boardlink.reviewers.schema import (
+    REVIEWER_OUTPUT_JSON_SCHEMA,
+    ReviewerSchemaError,
+    load_reviewer_output,
+)
 from boardlink.rules import check_electrical_mating, check_physical_mating
 
 
@@ -385,6 +394,52 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_adjudicate(args: argparse.Namespace) -> int:
+    """Adjudicate deterministic findings and 0..N reviewer outputs into `AuditReport`."""
+    try:
+        mate_data = load_mate_result(args.mate)
+        reviews = [load_reviewer_output(p) for p in (args.review or [])]
+        report = adjudicate_reviews(mate_data, reviews)
+
+        out_json = Path(args.out_json).resolve()
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(
+            json.dumps(report.to_dict(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        out_md_path: Path | None = None
+        if args.out_md:
+            out_md_path = Path(args.out_md).resolve()
+            out_md_path.parent.mkdir(parents=True, exist_ok=True)
+            out_md_path.write_text(
+                render_audit_report_markdown(report),
+                encoding="utf-8",
+            )
+    except (
+        ReviewerSchemaError,
+        ValueError,
+        KeyError,
+        FileNotFoundError,
+        json.JSONDecodeError,
+        OSError,
+    ) as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+    summary = {
+        "case_name": report.case_name,
+        "out_json": str(out_json),
+        "out_md": str(out_md_path) if out_md_path else None,
+        "reviewer_count": report.metadata.get("reviewer_count", 0),
+        "finding_count": len(report.findings),
+        "confirmed_count": report.confirmed_count,
+        "verdict_summary": report.metadata.get("verdict_summary", {}),
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boardlink",
@@ -502,6 +557,31 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="输出目录路径（自动创建）",
     )
+
+    p_adj = sub.add_parser(
+        "adjudicate",
+        help="汇总确定性规则与多份独立盲审报告，执行多数决裁决并生成 JSON/Markdown 报告",
+    )
+    p_adj.add_argument(
+        "--mate",
+        required=True,
+        help="mate_result.json 或 boardlink mate 输出 JSON 路径",
+    )
+    p_adj.add_argument(
+        "--review",
+        action="append",
+        default=[],
+        help="审委输出 JSON 路径（可重复传入 0、1、2、3+ 份）",
+    )
+    p_adj.add_argument(
+        "--out-json",
+        required=True,
+        help="裁决后 AuditReport JSON 输出路径",
+    )
+    p_adj.add_argument(
+        "--out-md",
+        help="可选：人类可读 Markdown 审查报告输出路径",
+    )
     return parser
 
 
@@ -518,6 +598,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_mate(args)
     if args.command == "prepare":
         return _cmd_prepare(args)
+    if args.command == "adjudicate":
+        return _cmd_adjudicate(args)
     parser.print_help()
     return 0
 

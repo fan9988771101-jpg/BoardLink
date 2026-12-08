@@ -308,11 +308,16 @@ class Finding:
     verdict: Verdict = Verdict.REVIEW_NEEDED
     sources: list[str] = field(default_factory=list)
 
+    @property
+    def allow_writeback(self) -> bool:
+        return self.verdict in (Verdict.DETERMINISTIC, Verdict.CONFIRMED)
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["category"] = self.category.value
         data["severity"] = self.severity.value
         data["verdict"] = self.verdict.value
+        data["allow_writeback"] = self.allow_writeback
         return data
 
 
@@ -340,7 +345,7 @@ class AuditReport:
             "case_name": self.case_name,
             "board_a": self.board_a,
             "board_b": self.board_b,
-            "pin_pairs": [asdict(p) for p in self.pin_pairs],
+            "pin_pairs": [p.to_dict(include_context=False) for p in self.pin_pairs],
             "findings": [f.to_dict() for f in self.findings],
             "confirmed_count": self.confirmed_count,
             "metadata": self.metadata,
