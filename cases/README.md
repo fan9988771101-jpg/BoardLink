@@ -39,10 +39,17 @@
 | `9` | `SPI_SCK` | `H1.10 (I2C_SDA)` | **[LLM][CRITICAL/HIGH]** 奇偶镜像错位 + SPI/I2C 跨总线直连 |
 | `10` | `I2C_SDA` | `H1.9 (SPI_SCK)` | **[LLM][CRITICAL/HIGH]** 奇偶镜像错位 + I2C/SPI 跨总线直连 |
 
-- **复现命令**：
-  ```bash
-  boardlink mate --mating cases/case1_b2b_mirror/mating.json
+- **复现命令（零配置主流程 + 副本写回校验，亦可用 `--mating cases/case1_b2b_mirror/mating.json` 显式覆盖）**：
+  ```powershell
+  boardlink prepare --project cases/case1_b2b_mirror/project/核心板与扩展板.eprj3 --out-dir outputs/repro/case1
+  # 宿主模型生成 review_primary.json 后执行（或省略 --review 仅输出确定性规则报告）：
+  boardlink adjudicate --mate outputs/repro/case1/mate_result.json --review outputs/repro/case1/review_primary.json --out-json outputs/repro/case1/report.json --out-md outputs/repro/case1/report.md
+  boardlink writeback --report outputs/repro/case1/report.json --project cases/case1_b2b_mirror/project/核心板与扩展板.eprj3 --out-project outputs/repro/case1_annotated
+  # 校验 BoardLink 写回修改的原理图 .esch2：
+  lceda-pro format validate --file outputs/repro/case1_annotated/sch/Schematic1/P1.esch2
+  boardlink writeback --project outputs/repro/case1_annotated --clean
   ```
+- **固化实测证据**：见 [docs/evidence/case1_b2b_mirror/](../docs/evidence/case1_b2b_mirror/)（`prepare_output.json`、`report.md`、`writeback_and_validate.json`）。
 
 ---
 
@@ -67,10 +74,15 @@
 | `9` | `GND` | `FPC1.2 (3V3)` | **[DETERMINISTIC][CRITICAL]** 电源对地短路 (`BL-ELEC-PWRGND`) |
 | `10` | `GND` | `FPC1.1 (3V3)` | **[DETERMINISTIC][CRITICAL]** 电源对地短路 (`BL-ELEC-PWRGND`) |
 
-- **复现命令**：
-  ```bash
-  boardlink mate --mating cases/case2_fpc_reverse/mating.json
+- **复现命令（零配置主流程 + 副本写回校验，亦可用 `--mating cases/case2_fpc_reverse/mating.json` 显式覆盖）**：
+  ```powershell
+  boardlink prepare --project cases/case2_fpc_reverse/project/case2.eprj3 --out-dir outputs/repro/case2
+  boardlink adjudicate --mate outputs/repro/case2/mate_result.json --review outputs/repro/case2/review_primary.json --out-json outputs/repro/case2/report.json --out-md outputs/repro/case2/report.md
+  boardlink writeback --report outputs/repro/case2/report.json --project cases/case2_fpc_reverse/project/case2.eprj3 --out-project outputs/repro/case2_annotated
+  lceda-pro format validate --file outputs/repro/case2_annotated/sch/Schematic1/P1.esch2
+  boardlink writeback --project outputs/repro/case2_annotated --clean
   ```
+- **固化实测证据**：见 [docs/evidence/case2_fpc_reverse/](../docs/evidence/case2_fpc_reverse/)（`prepare_output.json`、`report.md`、`writeback_and_validate.json`）。
 
 ---
 
@@ -91,7 +103,14 @@
 | `5` | `CTRL_SIG`（STM32 3.3V `PA0-WKUP`） | `CTRL_SIG`（PCF8574 +5V `P0`） | **[LLM][HIGH]** 3.3V/5V 跨压域直连缺电平转换 |
 | `6` | `LED_DRV`（STM32 `PA1`） | `LED_DRV`（`R1` 1kΩ → `LED1` → `GND`） | 正常（确定性 + M4 均零误报） |
 
-- **复现命令**：
-  ```bash
-  boardlink mate --mating cases/case3_mixed_signal/mating.json --include-context
+- **复现命令（零配置主流程 + 副本写回校验，亦可用 `--mating cases/case3_mixed_signal/mating.json` 显式覆盖）**：
+  ```powershell
+  boardlink prepare --project cases/case3_mixed_signal/project/case3.eprj3 --out-dir outputs/repro/case3
+  # 宿主模型读取 SKILL.md 与 outputs/repro/case3/primary_input.json 生成 review_primary.json 后执行：
+  boardlink adjudicate --mate outputs/repro/case3/mate_result.json --review outputs/repro/case3/review_primary.json --out-json outputs/repro/case3/report.json --out-md outputs/repro/case3/report.md
+  boardlink writeback --report outputs/repro/case3/report.json --project cases/case3_mixed_signal/project/case3.eprj3 --out-project outputs/repro/case3_annotated
+  # 校验 BoardLink 写回修改的原理图 .esch2：
+  lceda-pro format validate --file outputs/repro/case3_annotated/sch/Schematic1/P1.esch2
+  boardlink writeback --project outputs/repro/case3_annotated --clean
   ```
+- **固化实测证据**：见 [docs/evidence/case3_mixed_signal/](../docs/evidence/case3_mixed_signal/)（含三模型独立盲审原始 JSON、裁决报告与 6 条深红批注写回/清理校验日志）及 [sample_audit_report.md](case3_mixed_signal/sample_audit_report.md)。

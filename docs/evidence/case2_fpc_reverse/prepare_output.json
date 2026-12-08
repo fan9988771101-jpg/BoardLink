@@ -1,0 +1,33 @@
+{
+  "out_dir": "<REPO_ROOT>/outputs/audit_e2e/case2",
+  "mate_result": "<REPO_ROOT>/outputs/audit_e2e/case2/mate_result.json",
+  "primary_input": "<REPO_ROOT>/outputs/audit_e2e/case2/primary_input.json",
+  "blind_input": "<REPO_ROOT>/outputs/audit_e2e/case2/blind_input.json",
+  "discovered": true,
+  "connection_count": 1,
+  "pin_pair_count": 10,
+  "deterministic_finding_count": 4,
+  "discovery": [
+    {
+      "connection_id": "conn_FPC1_FPC1",
+      "board_a_name": "Board1",
+      "board_a_ref": "FPC1",
+      "board_a_layer": "TOP",
+      "board_b_name": "Board2",
+      "board_b_ref": "FPC1",
+      "board_b_layer": "TOP",
+      "connector_kind": "fpc",
+      "signal_pin_count": 10,
+      "pitch_mm": 0.4999,
+      "inferred_mode": "fpc",
+      "rotation_offset_deg": 0.0,
+      "flip_axis": null,
+      "contact_a": "top_contact",
+      "contact_b": "top_contact",
+      "cable_type": "same_side",
+      "reason": "同款 10P (0.50mm) FPC 座配对，默认按 top_contact + same_side 推断。"
+    }
+  ],
+  "ambiguities": [],
+  "needs_user_confirmation": false
+}

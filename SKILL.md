@@ -173,10 +173,10 @@ flowchart LR
 
 ### 4.5 一键 Schema 校验命令
 
-每次生成或保存 `review_<id>.json` 后，**必须**在仓库根目录执行校验命令确认返回 `OK`：
+每次生成或保存 `review_<id>.json` 后，**必须**激活虚拟环境并在仓库根目录执行校验命令确认返回 `OK`（Windows PowerShell 先执行 `.\.venv\Scripts\Activate.ps1`，macOS/Linux 执行 `source .venv/bin/activate`）：
 
-```powershell
-.\.venv\Scripts\python.exe -c "from boardlink.reviewers.schema import load_reviewer_output; out = load_reviewer_output('<out_dir>/review_<id>.json'); print('OK:', out.reviewer_id, out.model, len(out.findings))"
+```bash
+python -c "from boardlink.reviewers.schema import load_reviewer_output; out = load_reviewer_output('<out_dir>/review_<id>.json'); print('OK:', out.reviewer_id, out.model, len(out.findings))"
 ```
 
 ---
@@ -241,6 +241,6 @@ flowchart LR
 请以独立硬件互联盲审工程师身份执行 BoardLink 盲审（reviewer_id = "deepseek"）：
 1. 仅读取仓库根目录 SKILL.md 与 <out_dir>/blind_input.json（严禁读取 primary_input.json、mate_result.json、review_*.json 或任何 expected.json）。
 2. 严格遵循 SKILL.md 中的 ReviewerOutput JSON 契约、pin_pairs 格式规范与防误报守则，仅依据 blind_input.json 中的真实局部子电路证据独立审查所有 pin_pairs。
-3. 将纯 JSON 结果保存至 <out_dir>/review_deepseek.json，并运行以下命令验证通过：
-   .\.venv\Scripts\python.exe -c "from boardlink.reviewers.schema import load_reviewer_output; out = load_reviewer_output('<out_dir>/review_deepseek.json'); print('OK:', out.reviewer_id, out.model, len(out.findings))"
+3. 将纯 JSON 结果保存至 `<out_dir>/review_deepseek.json`，并在已激活虚拟环境的仓库根目录运行以下命令验证通过：
+   python -c "from boardlink.reviewers.schema import load_reviewer_output; out = load_reviewer_output('<out_dir>/review_deepseek.json'); print('OK:', out.reviewer_id, out.model, len(out.findings))"
 ```

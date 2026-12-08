@@ -1,0 +1,45 @@
+{
+  "reviewer_id": "gemini",
+  "model": "Gemini (Antigravity)",
+  "summary": "已完成 conn_mixed_hdr（Board1.H1 <-> Board2.H2，6-pin，2.54mm，b2b_same_orientation）主审，确定性预检命中 0 条；确认 H1.1 <-> H2.1 (GND)、H1.2 <-> H2.2 (3V3)、H1.6 <-> H2.6 (LED_DRV 串联 R1(1kΩ) -> LED1 -> GND) 为正常连接；检出 3 处语义电气缺陷：CTRL_SIG 3.3V/+5V 跨压域直连、I2C_SDA/I2C_SCL 双端均缺失上拉电阻、以及 I2C_SDA/I2C_SCL 3.3V/+5V 跨压域直连无电平转换。",
+  "findings": [
+    {
+      "id": "REV-gemini-001",
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "connection_id": "conn_mixed_hdr",
+      "title": "CTRL_SIG 跨压域直连无电平转换（3.3V STM32 PA0-WKUP <-> +5V PCF8574 P0）",
+      "pin_pairs": [
+        "H1.5 <-> H2.5"
+      ],
+      "evidence": "H1.5 (CTRL_SIG) 在 Board1 直连 U1(STM32F103C8T6, 引脚 10 PA0-WKUP, power_rails=['3V3', 'GND'], supply_voltages_v=[3.3])；对端 H2.5 (CTRL_SIG) 在 Board2 直连 U1(PCF8574T/3,518, 引脚 4 P0, power_rails=['+5V', 'GND'], supply_voltages_v=[5.0])，双端 passive_components 均为 []。+5V 供电的 PCF8574 P0 准双向输出高电平可拉至 5V 对 3.3V 域 PA0-WKUP 构成过压/倒灌风险，且 STM32 3.3V 高电平低于 +5V PCF8574 的典型 VIH(min)=0.7*5V=3.5V 阈值。",
+      "recommendation": "在 CTRL_SIG 链路上增加 3.3V<->5V 双向电平转换电路（或串联限流/钳位保护并确保逻辑阈值兼容），或将 Board2 PCF8574T 供电域统一改为 3V3。"
+    },
+    {
+      "id": "REV-gemini-002",
+      "category": "bus_floating",
+      "severity": "HIGH",
+      "connection_id": "conn_mixed_hdr",
+      "title": "I2C 总线（I2C_SDA / I2C_SCL）双端均缺失上拉电阻",
+      "pin_pairs": [
+        "H1.3 <-> H2.3",
+        "H1.4 <-> H2.4"
+      ],
+      "evidence": "H1.3 <-> H2.3 (I2C_SDA: Board1.U1 STM32F103C8T6 引脚 43 PB7 <-> Board2.U1 PCF8574T/3,518 引脚 15 SDA) 与 H1.4 <-> H2.4 (I2C_SCL: Board1.U1 引脚 42 PB6 <-> Board2.U1 引脚 14 SCL) 在 Board1 与 Board2 两侧的 pull_up_resistors 均为 []，且 passive_components 均为 []。开漏 I2C 总线双端均无外部上拉电阻，无法拉高总线电平，导致通信失效。",
+      "recommendation": "为 I2C_SDA 与 I2C_SCL 补充外部上拉电阻（典型值 2.2kΩ–4.7kΩ）；结合跨压域问题，建议配合双向 I2C 电平转换器在 3V3 与 +5V 两侧分别上拉，或统一至 3V3 域上拉。"
+    },
+    {
+      "id": "REV-gemini-003",
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "connection_id": "conn_mixed_hdr",
+      "title": "I2C 总线（I2C_SDA / I2C_SCL）跨压域直连无电平转换（3.3V STM32 <-> +5V PCF8574）",
+      "pin_pairs": [
+        "H1.3 <-> H2.3",
+        "H1.4 <-> H2.4"
+      ],
+      "evidence": "I2C_SDA (H1.3 <-> H2.3) 与 I2C_SCL (H1.4 <-> H2.4) 在 Board1 连接 U1(STM32F103C8T6, PB7/PB6, power_rails=['3V3', 'GND'], supply_voltages_v=[3.3])，在 Board2 直连 U1(PCF8574T/3,518, SDA/SCL, power_rails=['+5V', 'GND'], supply_voltages_v=[5.0])，双端 passive_components 均为 []。PCF8574 在 +5V 供电下逻辑高阈值 VIH(min)=0.7*5V=3.5V 高于 3.3V 域上拉电平，若直接上拉至 +5V 又会向 3.3V 域引入 5V 电压风险。",
+      "recommendation": "在 I2C_SDA 与 I2C_SCL 上增加双向开漏 I2C 电平转换器（如双 N-MOSFET BSS138 电平转换或 PCA9306）并在 3V3 侧与 +5V 侧各自配置上拉电阻，或将 PCF8574T 供电统一为 3V3。"
+    }
+  ]
+}

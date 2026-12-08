@@ -1,0 +1,98 @@
+# BoardLink 实机环境诊断与全量测试验证日志
+
+## 1. boardlink doctor
+$ boardlink doctor
+{
+  "boardlink_version": "0.1.0",
+  "python": "3.14.6",
+  "os": "Windows 11",
+  "lceda_pro_in_path": "<JLCEDA_INSTALL_DIR>/lceda-pro.exe",
+  "easyeda_pro_in_path": null,
+  "blind_review": {
+    "dsh_in_path": null,
+    "dsh_cmd_env_set": false,
+    "dsh_available": false,
+    "dsh_source": null,
+    "deepseek_api_key_set": false,
+    "openai_api_key_set": false,
+    "api_key_available": false,
+    "api_key_source": null,
+    "deepseek_base_url": "https://api.deepseek.com/v1",
+    "deepseek_model": "deepseek-chat",
+    "recommended_backend": null
+  }
+}
+
+## 2. lceda-pro doctor
+$ lceda-pro doctor
+{"ok":true,"value":{"endpoint":"JLCEDAPro90992081","connected":true,"bridgeVersion":"4.1.126.e878aa07","versionMatch":true,"resultChannel":true},"logs":[],"durationMs":5}
+
+## 3. pytest -v
+$ python -m pytest -v
+============================= test session starts =============================
+platform win32 -- Python 3.14.6, pytest-9.2.0, pluggy-1.7.0 -- <REPO_ROOT>\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: <REPO_ROOT>
+configfile: pyproject.toml
+testpaths: tests
+collecting ... collected 52 items
+
+tests/test_adjudicator.py::TestAdjudicator::test_cli_adjudicate_generates_json_and_markdown_matrix PASSED [  1%]
+tests/test_adjudicator.py::TestAdjudicator::test_deterministic_override_cannot_be_overturned PASSED [  3%]
+tests/test_adjudicator.py::TestAdjudicator::test_pin_pair_normalization_preserves_direction_and_sorts_lists PASSED [  5%]
+tests/test_adjudicator.py::TestAdjudicator::test_three_model_unanimous_majority_single_hallucination_and_zero_fp PASSED [  7%]
+tests/test_adjudicator.py::TestAdjudicator::test_two_model_majority_and_single_model_default_mode PASSED [  9%]
+tests/test_cases.py::TestRealArchivedCasesEndToEnd::test_case1_b2b_mirror_end_to_end PASSED [ 11%]
+tests/test_cases.py::TestRealArchivedCasesEndToEnd::test_case2_fpc_reverse_end_to_end PASSED [ 13%]
+tests/test_cases.py::TestRealArchivedCasesEndToEnd::test_case3_mixed_signal_zero_false_positives_and_context PASSED [ 15%]
+tests/test_cases.py::TestRealArchivedCasesEndToEnd::test_two_separate_projects_mode_remains_compatible PASSED [ 17%]
+tests/test_context.py::TestSubcircuitContextExtractor::test_pull_up_and_pull_down_detection_and_power_net_guard PASSED [ 19%]
+tests/test_context.py::TestSubcircuitContextExtractor::test_real_case3_power_rails_missing_i2c_pullups_and_led_chain PASSED [ 21%]
+tests/test_discover.py::test_discover_case1_b2b_mirror_without_mating_json PASSED [ 23%]
+tests/test_discover.py::test_discover_case2_fpc_without_mating_json PASSED [ 25%]
+tests/test_discover.py::test_discover_case3_mixed_signal_without_mating_json PASSED [ 26%]
+tests/test_discover.py::test_discover_reports_ambiguity_and_prepare_prompts_confirmation PASSED [ 28%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_b2b_2x5_face_to_face_mirrored_vs_unmirrored PASSED [ 30%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_b2b_same_orientation_rotation_and_anchor PASSED [ 32%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_cli_mate_end_to_end_unmirrored_and_pitch_conflict PASSED [ 34%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_fpc_truth_table_all_eight_combinations PASSED [ 36%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_missing_epcb2_or_pad_net_raises_clear_error PASSED [ 38%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_physical_mismatch_rules_pitch_pincount_and_alignment PASSED [ 40%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_pitch_tolerance_boundary_254_vs_250_and_101_vs_100 PASSED [ 42%]
+tests/test_geometry.py::TestGeometryAndPhysicalRules::test_shield_filtering_and_nc_signal_pin_preservation PASSED [ 44%]
+tests/test_models.py::TestModelsAndCli::test_cli_doctor_outputs_valid_json PASSED [ 46%]
+tests/test_models.py::TestModelsAndCli::test_connector_and_audit_report_serialization PASSED [ 48%]
+tests/test_parser.py::TestStreamAndEprj3Parser::test_pad_transform_top_and_bottom_and_rotation PASSED [ 50%]
+tests/test_parser.py::TestStreamAndEprj3Parser::test_parse_eprj3_fixture_end_to_end PASSED [ 51%]
+tests/test_parser.py::TestStreamAndEprj3Parser::test_real_sample_eprj3_project PASSED [ 53%]
+tests/test_parser.py::TestStreamAndEprj3Parser::test_single_project_multi_board_extraction_and_compat PASSED [ 55%]
+tests/test_reviewers.py::TestReviewerSchemaAndPrepare::test_cli_prepare_case3_generates_isolated_blind_packet PASSED [ 57%]
+tests/test_reviewers.py::TestReviewerSchemaAndPrepare::test_extract_json_with_think_block_and_code_fence PASSED [ 59%]
+tests/test_reviewers.py::TestReviewerSchemaAndPrepare::test_save_and_load_reviewer_output_roundtrip PASSED [ 61%]
+tests/test_reviewers.py::TestReviewerSchemaAndPrepare::test_validate_reviewer_output_rejects_invalid_fields PASSED [ 63%]
+tests/test_reviewers.py::TestBlindReviewAdapter::test_auto_priority_and_unconfigured_graceful_error PASSED [ 65%]
+tests/test_reviewers.py::TestBlindReviewAdapter::test_dsh_cli_review_stdin_and_file_template_modes PASSED [ 67%]
+tests/test_reviewers.py::TestBlindReviewAdapter::test_env_file_loading_and_real_env_precedence PASSED [ 69%]
+tests/test_reviewers.py::TestBlindReviewAdapter::test_openai_compat_review_with_mocked_urlopen PASSED [ 71%]
+tests/test_rules.py::TestDeterministicElectricalRules::test_nominal_voltage_rail_conflicts PASSED [ 73%]
+tests/test_rules.py::TestDeterministicElectricalRules::test_power_to_ground_short_positive_and_negative PASSED [ 75%]
+tests/test_rules.py::TestDeterministicElectricalRules::test_uart_direction_collision_and_token_guards PASSED [ 76%]
+tests/test_rules.py::TestCliMateWithConfigAndElectricalRules::test_cli_mate_missing_args_or_invalid_config_returns_2 PASSED [ 78%]
+tests/test_rules.py::TestCliMateWithConfigAndElectricalRules::test_cli_mate_single_and_multi_mating_json PASSED [ 80%]
+tests/test_rules.py::TestCliMateWithConfigAndElectricalRules::test_standard_case_skeletons_are_valid PASSED [ 82%]
+tests/test_writeback.py::test_verdict_gate_blocks_review_needed_and_rejected PASSED [ 84%]
+tests/test_writeback.py::test_copy_on_write_and_inplace_cases_guard PASSED [ 86%]
+tests/test_writeback.py::test_dry_run_preview_does_not_spawn_cli_and_layouts_without_overlap PASSED [ 88%]
+tests/test_writeback.py::test_idempotent_cleanup_and_clean_only_mode PASSED [ 90%]
+tests/test_writeback.py::test_eda_cli_bridge_windows_invariants_and_session_guard PASSED [ 92%]
+tests/test_writeback.py::test_live_writeback_closes_cli_session_even_on_invoke_failure PASSED [ 94%]
+tests/test_writeback.py::test_cli_writeback_dry_run_and_validation PASSED [ 96%]
+tests/test_writeback.py::test_inplace_writeback_colors_and_clean_only_with_project_flag PASSED [ 98%]
+tests/test_writeback.py::test_user_session_reuse_never_closes_user_session PASSED [100%]
+
+============================= 52 passed in 2.43s ==============================
+
+## 4. ruff check src tests
+$ ruff check src tests
+rc=0
+All checks passed!

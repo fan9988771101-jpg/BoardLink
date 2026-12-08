@@ -1,0 +1,45 @@
+{
+  "reviewer_id": "deepseek",
+  "model": "deepseek-chat",
+  "summary": "已完成 conn_mixed_hdr (H1 <-> H2, 6 引脚) 全部 pin_pairs 审查：确认 GND<->GND、3V3<->3V3 电源地及 LED_DRV 串联限流驱动正常，检出 3 处缺陷——1 处 I2C 总线双端缺失上拉电阻导致 bus_floating（SDA+SCL 合并），1 处 I2C 总线跨 3.3V/5.0V 压域直连无电平转换，1 处 CTRL_SIG 跨压域直连。",
+  "findings": [
+    {
+      "id": "REV-deepseek-001",
+      "category": "bus_floating",
+      "severity": "HIGH",
+      "connection_id": "conn_mixed_hdr",
+      "title": "I2C 总线 SDA/SCL 双端均缺失上拉电阻",
+      "pin_pairs": [
+        "H1.3 <-> H2.3",
+        "H1.4 <-> H2.4"
+      ],
+      "evidence": "Board A H1.3 (I2C_SDA) 直连 U1(STM32F103C8T6) PB7 引脚，pull_up_resistors=[]；Board B H2.3 (I2C_SDA) 直连 U1(PCF8574T/3,518) SDA 引脚 15，pull_up_resistors=[]。Board A H1.4 (I2C_SCL) 直连 U1(STM32F103C8T6) PB6 引脚，pull_up_resistors=[]；Board B H2.4 (I2C_SCL) 直连 U1(PCF8574T/3,518) SCL 引脚 14，pull_up_resistors=[]。I2C 为开漏总线，双端均无任何上拉电阻，总线无法产生逻辑高电平。",
+      "recommendation": "在 I2C_SDA 与 I2C_SCL 上各增加上拉电阻至合适的电源轨（建议 3.3V 侧各加 4.7kΩ 至 3V3），确保总线能正常拉高。"
+    },
+    {
+      "id": "REV-deepseek-002",
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "connection_id": "conn_mixed_hdr",
+      "title": "I2C 总线 SDA/SCL 3.3V 与 5.0V 跨压域直连无电平转换",
+      "pin_pairs": [
+        "H1.3 <-> H2.3",
+        "H1.4 <-> H2.4"
+      ],
+      "evidence": "Board A H1.3/H1.4 直连 U1(STM32F103C8T6, supply_voltages_v=[3.3]) 的 PB7(SDA)/PB6(SCL)；Board B H2.3/H2.4 直连 U1(PCF8574T/3,518, supply_voltages_v=[5.0]) 的 SDA(引脚15)/SCL(引脚14)。双端 passive_components 均为 []，无电平转换器件。PCF8574T 在 5.0V 供电下 VIH(min)=0.7×VDD=3.5V，而 STM32F103C8T6 在 3.3V 供电下输出高电平最高约 3.3V，无法可靠满足对端输入高电平阈值。",
+      "recommendation": "在 I2C SDA/SCL 链路上增加 3.3V↔5.0V 双向电平转换器（如 PCA9306 或 NMOS+上拉方案），或将 PCF8574T 侧供电改为 3.3V 并统一上拉至 3.3V。"
+    },
+    {
+      "id": "REV-deepseek-003",
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "connection_id": "conn_mixed_hdr",
+      "title": "CTRL_SIG 3.3V 与 5.0V 跨压域直连无电平转换",
+      "pin_pairs": [
+        "H1.5 <-> H2.5"
+      ],
+      "evidence": "Board A H1.5 (CTRL_SIG) 直连 U1(STM32F103C8T6, supply_voltages_v=[3.3]) PA0-WKUP 引脚 10；Board B H2.5 (CTRL_SIG) 直连 U1(PCF8574T/3,518, supply_voltages_v=[5.0]) P0 引脚 4。双端 passive_components 均为 []，无电平转换或分压器件。PCF8574T 在 5.0V 供电下 VIH(min)=0.7×5.0V=3.5V，STM32 3.3V GPIO 输出高电平无法可靠驱动对端识别为逻辑高。",
+      "recommendation": "在 CTRL_SIG 信号链路上增加 3.3V→5.0V 电平转换（如 74LVC1T45 或 NMOS+上拉），或统一两端器件供电域至相同电压。"
+    }
+  ]
+}

@@ -11,7 +11,9 @@ description: >-
 
 ## Quick Command Reference (Default 3-Step Flow)
 
-```powershell
+> Activate the repository virtual environment first (`.\.venv\Scripts\Activate.ps1` on Windows PowerShell, or `source .venv/bin/activate` on macOS/Linux).
+
+```bash
 # 1. Auto-discover connector pairings & prepare review packets (no mating.json needed)
 boardlink prepare --project <path.eprj3> --out-dir <out_dir>
 
@@ -29,7 +31,7 @@ boardlink writeback --project <path.eprj3> --clean
 
 ## Optional Multi-Model Blind Review (High-Risk / Benchmark Mode)
 
-```powershell
+```bash
 boardlink adjudicate --mate <out_dir>/mate_result.json `
   --review <out_dir>/review_gemini.json `
   --review <out_dir>/review_claude.json `

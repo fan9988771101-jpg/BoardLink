@@ -1,0 +1,666 @@
+{
+  "case": "case2_fpc_reverse",
+  "command_writeback": "boardlink writeback --report outputs/audit_e2e/case2/report.json --project cases/case2_fpc_reverse/project/case2.eprj3 --out-project outputs/audit_e2e/case2_annotated",
+  "writeback_elapsed_sec": 17.884,
+  "writeback": {
+    "ok": true,
+    "mode": "live",
+    "write_target_mode": "copy_on_write",
+    "clean": false,
+    "side": "both",
+    "out_project": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated",
+    "gating": {
+      "total_findings": 5,
+      "eligible_count": 5,
+      "skipped_count": 0,
+      "skipped_by_verdict": {},
+      "skipped_finding_ids": []
+    },
+    "annotations_removed": 0,
+    "annotations_written": 10,
+    "manifest_files": [
+      "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/boardlink_writeback_manifest.json"
+    ],
+    "script_files": [
+      "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/boardlink_writeback_script.js"
+    ],
+    "projects": [
+      {
+        "source_project": "<REPO_ROOT>/cases/case2_fpc_reverse/project/case2.eprj3",
+        "target_project": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/case2.eprj3",
+        "copy_project": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/case2.eprj3",
+        "in_place": false,
+        "session_id": "fb51b4ed-7bb1-4684-80ef-716232c0b1f3",
+        "session_origin": "cli",
+        "reused_user_session": false,
+        "executed_cli": true,
+        "annotations_removed": 0,
+        "annotations_written": 10,
+        "modified_esch2_files": [
+          "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic1/P1.esch2",
+          "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic2/P1.esch2"
+        ],
+        "invoke_result": {
+          "projectId": "65a8c0b635b4bd1d3fd7992f493e6b0ae2f993dcb4a6e0475781e05a185c0b86",
+          "removedCount": 0,
+          "addedCount": 10,
+          "removed": [],
+          "added": [
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-1_10",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "fe83dad548d07f54",
+              "x": 280,
+              "y": 455,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-1_10: 电源对地直接短路 (3V3 <-> GND) (FPC1.1 <-> FPC1.10)"
+            },
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-2_9",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "cd697e7d775359b1",
+              "x": 280,
+              "y": 435,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-2_9: 电源对地直接短路 (3V3 <-> GND) (FPC1.2 <-> FPC1.9)"
+            },
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-9_2",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "b4f9a5d71512a8b7",
+              "x": 280,
+              "y": 415,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-9_2: 电源对地直接短路 (GND <-> 3V3) (FPC1.9 <-> FPC1.2)"
+            },
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-10_1",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "325d24ac79c512a1",
+              "x": 280,
+              "y": 395,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-10_1: 电源对地直接短路 (GND <-> 3V3) (FPC1.10 <-> FPC1.1)"
+            },
+            {
+              "findingId": "BL-ADJ-MIRROR-001",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "640fa1275d6e0239",
+              "x": 280,
+              "y": 375,
+              "text": "[BoardLink][CONFIRMED][CRITICAL] BL-ADJ-MIRROR-001: FPC 双上接座配同向排线导致 10Pin 全序首尾反转 (FPC1.1 <-> FPC1.10, FPC1.2 <-> FPC1.9, FPC1.3 <-> FPC1.8, FPC1.4 <-> FPC1.7, FPC1.5 <-> FPC1.6, FPC1.6 <-> FPC1.5, FPC1.7 <-> FPC1.4, FPC1.8 <-> FPC1.3, FPC1.9 <-> FPC1.2, FPC1.10 <-> FPC1.1)"
+            },
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-1_10",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "2781b5b400780980",
+              "x": 265,
+              "y": 430,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-1_10: 电源对地直接短路 (3V3 <-> GND) (FPC1.1 <-> FPC1.10)"
+            },
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-2_9",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "5ce61467ffa3376c",
+              "x": 265,
+              "y": 410,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-2_9: 电源对地直接短路 (3V3 <-> GND) (FPC1.2 <-> FPC1.9)"
+            },
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-9_2",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "74d6732d4c89e94c",
+              "x": 265,
+              "y": 390,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-9_2: 电源对地直接短路 (GND <-> 3V3) (FPC1.9 <-> FPC1.2)"
+            },
+            {
+              "findingId": "BL-ELEC-PWRGND-conn_FPC1_FPC1-10_1",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "70f25f5044806c82",
+              "x": 265,
+              "y": 370,
+              "text": "[BoardLink][DETERMINISTIC][CRITICAL] BL-ELEC-PWRGND-conn_FPC1_FPC1-10_1: 电源对地直接短路 (GND <-> 3V3) (FPC1.10 <-> FPC1.1)"
+            },
+            {
+              "findingId": "BL-ADJ-MIRROR-001",
+              "severity": "CRITICAL",
+              "color": "#D92B2B",
+              "refdes": "FPC1",
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "0d1dde1a2bab4fc0",
+              "x": 265,
+              "y": 350,
+              "text": "[BoardLink][CONFIRMED][CRITICAL] BL-ADJ-MIRROR-001: FPC 双上接座配同向排线导致 10Pin 全序首尾反转 (FPC1.1 <-> FPC1.10, FPC1.2 <-> FPC1.9, FPC1.3 <-> FPC1.8, FPC1.4 <-> FPC1.7, FPC1.5 <-> FPC1.6, FPC1.6 <-> FPC1.5, FPC1.7 <-> FPC1.4, FPC1.8 <-> FPC1.3, FPC1.9 <-> FPC1.2, FPC1.10 <-> FPC1.1)"
+            }
+          ],
+          "styledPages": [
+            {
+              "pageKey": "Schematic1::P1",
+              "count": 5,
+              "saved": true
+            },
+            {
+              "pageKey": "Schematic2::P1",
+              "count": 5,
+              "saved": true
+            }
+          ],
+          "persistBefore": {
+            "isFolder": true,
+            "pendingDocs": [
+              "e82775f8a62936ac",
+              "774cbe612f5ba0a4"
+            ],
+            "pendingManifest": true,
+            "lastPersistAt": 1796728762884
+          },
+          "persistResult": {
+            "waitedMs": 520,
+            "pendingDocs": []
+          },
+          "persistAfter": {
+            "isFolder": true,
+            "pendingDocs": [],
+            "pendingManifest": false,
+            "lastPersistAt": 1796728767083
+          }
+        },
+        "format_validations": [
+          {
+            "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic1/P1.esch2",
+            "cli_ok": true,
+            "ok": true,
+            "summary": {
+              "error": 0,
+              "warning": 1,
+              "info": 1,
+              "byCode": {
+                "COMPANION_MISSING": 1,
+                "REF_UNVERIFIABLE": 1
+              }
+            },
+            "problems": [
+              {
+                "severity": "warning",
+                "code": "COMPANION_MISSING",
+                "message": "SCH_PAGE 文档段缺少 CANVAS",
+                "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+                "docIndex": 6,
+                "docUuid": "e82775f8a62936ac",
+                "docType": "SCH_PAGE"
+              },
+              {
+                "severity": "info",
+                "code": "REF_UNVERIFIABLE",
+                "message": "META.schematic=\"4607ab8cd0ca471a\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+                "field": "schematic",
+                "value": "4607ab8cd0ca471a",
+                "docIndex": 6,
+                "docUuid": "e82775f8a62936ac",
+                "docType": "SCH_PAGE",
+                "recordIndex": 268,
+                "fileLine": 269,
+                "offset": 127868,
+                "type": "META",
+                "id": "META"
+              }
+            ],
+            "error": null
+          },
+          {
+            "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic2/P1.esch2",
+            "cli_ok": true,
+            "ok": true,
+            "summary": {
+              "error": 0,
+              "warning": 1,
+              "info": 1,
+              "byCode": {
+                "COMPANION_MISSING": 1,
+                "REF_UNVERIFIABLE": 1
+              }
+            },
+            "problems": [
+              {
+                "severity": "warning",
+                "code": "COMPANION_MISSING",
+                "message": "SCH_PAGE 文档段缺少 CANVAS",
+                "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+                "docIndex": 6,
+                "docUuid": "774cbe612f5ba0a4",
+                "docType": "SCH_PAGE"
+              },
+              {
+                "severity": "info",
+                "code": "REF_UNVERIFIABLE",
+                "message": "META.schematic=\"c4e928270a2d44de\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+                "field": "schematic",
+                "value": "c4e928270a2d44de",
+                "docIndex": 6,
+                "docUuid": "774cbe612f5ba0a4",
+                "docType": "SCH_PAGE",
+                "recordIndex": 268,
+                "fileLine": 269,
+                "offset": 127868,
+                "type": "META",
+                "id": "META"
+              }
+            ],
+            "error": null
+          }
+        ]
+      }
+    ],
+    "format_validations": [
+      {
+        "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic1/P1.esch2",
+        "cli_ok": true,
+        "ok": true,
+        "summary": {
+          "error": 0,
+          "warning": 1,
+          "info": 1,
+          "byCode": {
+            "COMPANION_MISSING": 1,
+            "REF_UNVERIFIABLE": 1
+          }
+        },
+        "problems": [
+          {
+            "severity": "warning",
+            "code": "COMPANION_MISSING",
+            "message": "SCH_PAGE 文档段缺少 CANVAS",
+            "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+            "docIndex": 6,
+            "docUuid": "e82775f8a62936ac",
+            "docType": "SCH_PAGE"
+          },
+          {
+            "severity": "info",
+            "code": "REF_UNVERIFIABLE",
+            "message": "META.schematic=\"4607ab8cd0ca471a\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+            "field": "schematic",
+            "value": "4607ab8cd0ca471a",
+            "docIndex": 6,
+            "docUuid": "e82775f8a62936ac",
+            "docType": "SCH_PAGE",
+            "recordIndex": 268,
+            "fileLine": 269,
+            "offset": 127868,
+            "type": "META",
+            "id": "META"
+          }
+        ],
+        "error": null
+      },
+      {
+        "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic2/P1.esch2",
+        "cli_ok": true,
+        "ok": true,
+        "summary": {
+          "error": 0,
+          "warning": 1,
+          "info": 1,
+          "byCode": {
+            "COMPANION_MISSING": 1,
+            "REF_UNVERIFIABLE": 1
+          }
+        },
+        "problems": [
+          {
+            "severity": "warning",
+            "code": "COMPANION_MISSING",
+            "message": "SCH_PAGE 文档段缺少 CANVAS",
+            "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+            "docIndex": 6,
+            "docUuid": "774cbe612f5ba0a4",
+            "docType": "SCH_PAGE"
+          },
+          {
+            "severity": "info",
+            "code": "REF_UNVERIFIABLE",
+            "message": "META.schematic=\"c4e928270a2d44de\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+            "field": "schematic",
+            "value": "c4e928270a2d44de",
+            "docIndex": 6,
+            "docUuid": "774cbe612f5ba0a4",
+            "docType": "SCH_PAGE",
+            "recordIndex": 268,
+            "fileLine": 269,
+            "offset": 127868,
+            "type": "META",
+            "id": "META"
+          }
+        ],
+        "error": null
+      }
+    ]
+  },
+  "command_clean": "boardlink writeback --project outputs/audit_e2e/case2_annotated --clean",
+  "clean_elapsed_sec": 13.054,
+  "clean": {
+    "ok": true,
+    "mode": "live",
+    "write_target_mode": "in_place",
+    "clean": true,
+    "side": "both",
+    "out_project": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated",
+    "gating": {
+      "total_findings": 0,
+      "eligible_count": 0,
+      "skipped_count": 0,
+      "skipped_by_verdict": {},
+      "skipped_finding_ids": []
+    },
+    "annotations_removed": 10,
+    "annotations_written": 0,
+    "manifest_files": [
+      "<USER_HOME>/AppData/Local/Temp/boardlink_writeback/boardlink_writeback_manifest.json"
+    ],
+    "script_files": [
+      "<USER_HOME>/AppData/Local/Temp/boardlink_writeback/boardlink_writeback_script.js"
+    ],
+    "projects": [
+      {
+        "source_project": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/case2.eprj3",
+        "target_project": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/case2.eprj3",
+        "copy_project": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/case2.eprj3",
+        "in_place": true,
+        "session_id": "754c1d32-4891-45c3-a7f8-ac819e8e70c7",
+        "session_origin": "cli",
+        "reused_user_session": false,
+        "executed_cli": true,
+        "annotations_removed": 10,
+        "annotations_written": 0,
+        "modified_esch2_files": [
+          "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic1/P1.esch2",
+          "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic2/P1.esch2"
+        ],
+        "invoke_result": {
+          "projectId": "65a8c0b635b4bd1d3fd7992f493e6b0ae2f993dcb4a6e0475781e05a185c0b86",
+          "removedCount": 10,
+          "addedCount": 0,
+          "removed": [
+            {
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "fe83dad548d07f54"
+            },
+            {
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "cd697e7d775359b1"
+            },
+            {
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "b4f9a5d71512a8b7"
+            },
+            {
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "325d24ac79c512a1"
+            },
+            {
+              "schematicName": "Schematic1",
+              "pageName": "P1",
+              "primitiveId": "640fa1275d6e0239"
+            },
+            {
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "2781b5b400780980"
+            },
+            {
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "5ce61467ffa3376c"
+            },
+            {
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "74d6732d4c89e94c"
+            },
+            {
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "70f25f5044806c82"
+            },
+            {
+              "schematicName": "Schematic2",
+              "pageName": "P1",
+              "primitiveId": "0d1dde1a2bab4fc0"
+            }
+          ],
+          "added": [],
+          "styledPages": [],
+          "persistBefore": {
+            "isFolder": true,
+            "pendingDocs": [
+              "e82775f8a62936ac",
+              "774cbe612f5ba0a4"
+            ],
+            "pendingManifest": true,
+            "lastPersistAt": 1796728785719
+          },
+          "persistResult": {
+            "waitedMs": 525,
+            "pendingDocs": []
+          },
+          "persistAfter": {
+            "isFolder": true,
+            "pendingDocs": [],
+            "pendingManifest": false,
+            "lastPersistAt": 1796728785719
+          }
+        },
+        "format_validations": [
+          {
+            "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic1/P1.esch2",
+            "cli_ok": true,
+            "ok": true,
+            "summary": {
+              "error": 0,
+              "warning": 1,
+              "info": 1,
+              "byCode": {
+                "COMPANION_MISSING": 1,
+                "REF_UNVERIFIABLE": 1
+              }
+            },
+            "problems": [
+              {
+                "severity": "warning",
+                "code": "COMPANION_MISSING",
+                "message": "SCH_PAGE 文档段缺少 CANVAS",
+                "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+                "docIndex": 6,
+                "docUuid": "e82775f8a62936ac",
+                "docType": "SCH_PAGE"
+              },
+              {
+                "severity": "info",
+                "code": "REF_UNVERIFIABLE",
+                "message": "META.schematic=\"4607ab8cd0ca471a\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+                "field": "schematic",
+                "value": "4607ab8cd0ca471a",
+                "docIndex": 6,
+                "docUuid": "e82775f8a62936ac",
+                "docType": "SCH_PAGE",
+                "recordIndex": 268,
+                "fileLine": 269,
+                "offset": 127612,
+                "type": "META",
+                "id": "META"
+              }
+            ],
+            "error": null
+          },
+          {
+            "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic2/P1.esch2",
+            "cli_ok": true,
+            "ok": true,
+            "summary": {
+              "error": 0,
+              "warning": 1,
+              "info": 1,
+              "byCode": {
+                "COMPANION_MISSING": 1,
+                "REF_UNVERIFIABLE": 1
+              }
+            },
+            "problems": [
+              {
+                "severity": "warning",
+                "code": "COMPANION_MISSING",
+                "message": "SCH_PAGE 文档段缺少 CANVAS",
+                "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+                "docIndex": 6,
+                "docUuid": "774cbe612f5ba0a4",
+                "docType": "SCH_PAGE"
+              },
+              {
+                "severity": "info",
+                "code": "REF_UNVERIFIABLE",
+                "message": "META.schematic=\"c4e928270a2d44de\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+                "field": "schematic",
+                "value": "c4e928270a2d44de",
+                "docIndex": 6,
+                "docUuid": "774cbe612f5ba0a4",
+                "docType": "SCH_PAGE",
+                "recordIndex": 268,
+                "fileLine": 269,
+                "offset": 127612,
+                "type": "META",
+                "id": "META"
+              }
+            ],
+            "error": null
+          }
+        ]
+      }
+    ],
+    "format_validations": [
+      {
+        "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic1/P1.esch2",
+        "cli_ok": true,
+        "ok": true,
+        "summary": {
+          "error": 0,
+          "warning": 1,
+          "info": 1,
+          "byCode": {
+            "COMPANION_MISSING": 1,
+            "REF_UNVERIFIABLE": 1
+          }
+        },
+        "problems": [
+          {
+            "severity": "warning",
+            "code": "COMPANION_MISSING",
+            "message": "SCH_PAGE 文档段缺少 CANVAS",
+            "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+            "docIndex": 6,
+            "docUuid": "e82775f8a62936ac",
+            "docType": "SCH_PAGE"
+          },
+          {
+            "severity": "info",
+            "code": "REF_UNVERIFIABLE",
+            "message": "META.schematic=\"4607ab8cd0ca471a\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+            "field": "schematic",
+            "value": "4607ab8cd0ca471a",
+            "docIndex": 6,
+            "docUuid": "e82775f8a62936ac",
+            "docType": "SCH_PAGE",
+            "recordIndex": 268,
+            "fileLine": 269,
+            "offset": 127612,
+            "type": "META",
+            "id": "META"
+          }
+        ],
+        "error": null
+      },
+      {
+        "file": "<REPO_ROOT>/outputs/audit_e2e/case2_annotated/sch/Schematic2/P1.esch2",
+        "cli_ok": true,
+        "ok": true,
+        "summary": {
+          "error": 0,
+          "warning": 1,
+          "info": 1,
+          "byCode": {
+            "COMPANION_MISSING": 1,
+            "REF_UNVERIFIABLE": 1
+          }
+        },
+        "problems": [
+          {
+            "severity": "warning",
+            "code": "COMPANION_MISSING",
+            "message": "SCH_PAGE 文档段缺少 CANVAS",
+            "hint": "生成的格式应包含 DOCHEAD → CANVAS → 其他图元；缺 CANVAS 时编辑器使用缺省画布配置。",
+            "docIndex": 6,
+            "docUuid": "774cbe612f5ba0a4",
+            "docType": "SCH_PAGE"
+          },
+          {
+            "severity": "info",
+            "code": "REF_UNVERIFIABLE",
+            "message": "META.schematic=\"c4e928270a2d44de\" 指向工程内另一份文档；本文件不含该文档，无法校验",
+            "field": "schematic",
+            "value": "c4e928270a2d44de",
+            "docIndex": 6,
+            "docUuid": "774cbe612f5ba0a4",
+            "docType": "SCH_PAGE",
+            "recordIndex": 268,
+            "fileLine": 269,
+            "offset": 127612,
+            "type": "META",
+            "id": "META"
+          }
+        ],
+        "error": null
+      }
+    ]
+  },
+  "cases_dir_integrity": {
+    "files_checked": 35,
+    "sha256_identical": true
+  }
+}

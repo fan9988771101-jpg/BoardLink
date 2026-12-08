@@ -24,46 +24,60 @@
 
 ---
 
-## 2. 对接契约：`interconnect.yaml` 规范草案
+## 2. 对接契约：零配置自动发现（`--project`）与可选 `mating.json`
 
-为了兼顾人类易用性与评测可复现性，每个多板审查任务均由一个声明式配置文件驱动（Agent 也可根据自然语言自动生成供用户确认）：
+BoardLink 支持两种等价的对插输入模式：
 
-```yaml
-schema_version: "0.1"
-name: "case1-core-baseboard"
-boards:
-  board_a:
-    name: "CoreBoard"
-    project: "./board_a_core.eprj3"
-  board_b:
-    name: "BaseBoard"
-    project: "./board_b_base.eprj3"
+1. **零配置自动配对（日常推荐）**：直接传入单工程多板 `.eprj3` 目录或清单文件（`--project <path.eprj3>`），`boardlink.geometry.discover` 会按「引脚数一致 + Pitch 匹配 + 封装/类型匹配」自动推断接插件配对关系（异层双排针 `BOTTOM↔TOP` → `b2b_face_to_face`，同款 FPC → `fpc`，同层单排针 → `b2b_same_orientation`）；若存在多组候选歧义，则在输出中列出 `ambiguities` 供确认。
+2. **显式对接配置文件（`--mating <mating.json>`，基准复现/歧义覆盖）**：
 
-connections:
-  - id: "conn_main_header"
-    type: "board_to_board"          # board_to_board | fpc_cable | wire_harness
-    mating_mode: "face_to_face"     # face_to_face | same_side_stack
-    board_a_ref: "J1"               # Board A 接插件位号
-    board_b_ref: "J2"               # Board B 接插件位号
-    alignment:
-      mode: "pin1_to_pin1"          # pin1_to_pin1 | centroid | explicit_rotation
-      flip_axis: "y"                # 面对面扣合时的翻转轴 (x | y)
-      rotation_deg: 0               # 额外平面旋转角 (0 | 90 | 180 | 270)
-    expected_pitch_mm: 2.54
+板对板面对面直插示例（`cases/case1_b2b_mirror/mating.json`）：
+
+```json
+{
+  "case_name": "case1_b2b_mirror",
+  "board_a": "./project",
+  "board_b": "./project",
+  "board_a_name": "CASE1_1",
+  "board_b_name": "CASE1_2",
+  "connections": [
+    {
+      "connection_id": "conn_b2b_main",
+      "board_a_ref": "H1",
+      "board_b_ref": "H1",
+      "mode": "b2b_face_to_face",
+      "rotation_offset_deg": 180.0,
+      "flip_axis": "y",
+      "pitch_tolerance_mm": 0.03,
+      "pad_tolerance_mm": 0.15
+    }
+  ]
+}
 ```
 
-FPC 排线对接示例：
+FPC 排线对接示例（`cases/case2_fpc_reverse/mating.json`）：
 
-```yaml
-connections:
-  - id: "conn_display_fpc"
-    type: "fpc_cable"
-    board_a_ref: "J1"
-    board_a_contact: "top"          # top | bottom
-    board_b_ref: "J1"
-    board_b_contact: "top"          # top | bottom
-    cable_type: "type_a"            # type_a (同向) | type_b (反向)
-    expected_pitch_mm: 0.5
+```json
+{
+  "case_name": "case2_fpc_reverse",
+  "board_a": "./project",
+  "board_b": "./project",
+  "board_a_name": "Board1",
+  "board_b_name": "Board2",
+  "connections": [
+    {
+      "connection_id": "conn_fpc_display",
+      "board_a_ref": "FPC1",
+      "board_b_ref": "FPC1",
+      "mode": "fpc",
+      "contact_a": "top_contact",
+      "contact_b": "top_contact",
+      "cable_type": "same_side",
+      "pitch_tolerance_mm": 0.03,
+      "pad_tolerance_mm": 0.15
+    }
+  ]
+}
 ```
 
 ---
@@ -83,11 +97,11 @@ connections:
 - `allow_writeback`: 是否允许 M5 写回原理图（仅 `DETERMINISTIC` 与 `CONFIRMED` 为 `true`）
 - `sources`: 检出该缺陷的来源列表（如 `["deterministic_rules.electrical"]` 或 `["gemini", "claude", "deepseek"]`）
 
-### M4 解耦式三步工作流
+### 解耦式三步工作流与自适应裁决规则
 
-1. **`boardlink prepare --mating <mating.json> --out-dir <dir>`**：执行几何映射、确定性规则与 `src/boardlink/context.py` 局部子电路提取（含直连器件、有源 IC `power_rails` / `supply_voltages_v`、上下拉电阻 `pull_up_resistors` / `pull_down_resistors` 与串联链路），输出 `mate_result.json`、`primary_input.json` 与脱敏隔离的 `blind_input.json`。
-2. **`boardlink review --input <blind_input.json> --out <review_deepseek.json>`**：优先调用本地 DSH CLI 或 OpenAI 兼容 API（如 DeepSeek，密钥仅从环境变量 / `.env` 读取）对 `blind_input.json` 执行独立盲审。
-3. **`boardlink adjudicate --mate <mate_result.json> --review <r1.json> [--review <r2.json> ...] --out-json <report.json> --out-md <report.md>`**：自适应聚合任意份数审委报告，按 `(connection_id, canonical_pin_pairs, category)` 对齐并执行硬裁决规则：
-   - 确定性规则命中 → `DETERMINISTIC`（模型不可推翻，允许写回）；
-   - ≥ 2 位独立审委命中（如 `3/3`、`2/3`、`2/2`）→ `CONFIRMED`（允许写回）；
-   - 仅 1 位审委命中（如 `1/3`、`1/2`、`1/1`）→ 降级为 `REVIEW_NEEDED`（保留供人工复核，禁止写回）。
+1. **`boardlink prepare --project <path.eprj3> --out-dir <dir>`**（或 `--mating <mating.json>`）：执行自动配对发现、几何映射、确定性规则与 `src/boardlink/context.py` 局部子电路提取（含直连器件、有源 IC `power_rails` / `supply_voltages_v`、上下拉电阻 `pull_up_resistors` / `pull_down_resistors` 与串联链路），输出 `mate_result.json`、`primary_input.json` 与脱敏隔离的 `blind_input.json`。
+2. **语义审查（单模型默认 / 可选多模型独立盲审）**：当前宿主模型直接审查 `primary_input.json` 输出 `review_primary.json`；高危复核模式下可通过独立空白会话或 `boardlink review --input <blind_input.json> --out <review_deepseek.json>` 产出多份独立盲审结果。
+3. **`boardlink adjudicate --mate <mate_result.json> --review <r1.json> [--review <r2.json> ...] --out-json <report.json> --out-md <report.md>`**：自适应聚合任意份数审委报告，按 `(connection_id, canonical_pin_pairs, category)` 对齐并执行裁决规则：
+   - **确定性规则至上**：确定性规则命中的缺陷恒为 `DETERMINISTIC`（模型不可推翻，`allow_writeback = true`）；
+   - **单模型日常默认模式（传入 `1` 份审委报告，`adjudication_mode = "single_model"`）**：审委检出的语义缺陷直通裁决为 `CONFIRMED`（`allow_writeback = true`），并在报告中注明审委模型名；
+   - **多模型多数决复核模式（传入 `≥ 2` 份审委报告，`adjudication_mode = "multi_model"`）**：获得 `≥ 2` 位独立审委一致命中（如 `3/3`、`2/3`、`2/2`）→ `CONFIRMED`（`allow_writeback = true`）；仅被 `1` 位审委命中（如 `1/3`、`1/2`）→ 降级为 `REVIEW_NEEDED`（保留供人工复核，`allow_writeback = false` 禁止写回）。

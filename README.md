@@ -54,7 +54,8 @@ BoardLink/
 ├── docs/
 │   ├── PROPOSAL.md                  # 赛事立项方案归档
 │   ├── ACCEPTANCE.md                # 目标验收表（案例指标与多厂商评测矩阵）
-│   └── ARCHITECTURE.md              # 详细架构、几何变换模型与盲审 JSON 契约
+│   ├── ARCHITECTURE.md              # 详细架构、几何变换模型与盲审 JSON 契约
+│   └── evidence/                    # 脱敏固化的实机运行日志、报告与 format validate 证据
 ├── src/boardlink/
 │   ├── cli.py                       # 命令行入口 (boardlink)
 │   ├── models.py                    # 核心数据结构与 Schema 定义
@@ -159,14 +160,43 @@ BoardLink 采用**“确定性本地引擎 + 标准化 `SKILL.md` 规范”**的
 
 ---
 
-## Case 1 ~ Case 4 实测数据总表
+## Case 1 ~ Case 4 实测数据总表与固化证据
 
-| 案例 | 物理接口与对接场景 | 免配置自动配对 (`--project`) 与预检 | 语义审查与裁决 (`adjudicate`) | CLI 真实写回与校验 (`writeback` + `format validate`) |
+| 案例 | 物理接口与对接场景 | 免配置自动配对 (`--project`) 与预检 | 语义审查与裁决 (`adjudicate`) | CLI 真实副本写回与校验 (`writeback --out-project` + `format validate` + `--clean`) |
 | --- | --- | --- | --- | --- |
-| **Case 1** (`case1_b2b_mirror`) | 2×5 双排针面对面扣合未镜像（`CASE1_1.H1` Bottom ↔ `CASE1_2.H1` Top） | 自动推断 `b2b_face_to_face` (`180°`)，10 对映射全部对齐，确定性检出 `2` 条 `3V3 ↔ GND` 短路（`CRITICAL`） | 2 条 `DETERMINISTIC`（`allow_writeback = true`） | 副本 `outputs/writeback/case1_annotated` 实测写回 `4` 条 `[BoardLink]`，`format validate` 全 `ok: true`，`--clean` 幂等清理 4→4 |
-| **Case 2** (`case2_fpc_reverse`) | 10Pin 0.5mm FPC 双上接座 + 同向排线 + 2P 机械耳（`Board1.FPC1` ↔ `Board2.FPC1`） | 自动识别 `fpc`（`top_contact + same_side`），过滤 2P 机械耳，识别 `fpc_reversed=true` 与 `4` 条电源短路 | 4 条 `DETERMINISTIC`（`CRITICAL`） | 回归测试全量覆盖自动发现、确定性投影与规则检出（`tests/test_discover.py`、`tests/test_cases.py`） |
-| **Case 3** (`case3_mixed_signal`) | 3.3V STM32 主控板 + 5V PCF8574 外设板 1×6 同向直插（`Board1.H1` ↔ `Board2.H2`） | 自动跳过 2P 电源端子 `H1` 并配对 `H1 ↔ H2`（`b2b_same_orientation` `0°`），6 对映射，`0` 误报 | 单模型/三模型均精确检出 `3` 条 `CONFIRMED`（I2C 缺上拉 + I2C 跨压域 + `CTRL_SIG` 跨压域），0 误报 | Case 3 副本原地写回实测写入 `6` 条 `#D92B2B` 深红批注（`Schematic1` y=`238.5..198.5`，`Schematic2` y=`420..380` 位于 U1 GND 下方零压线），`format validate` 全 `ok: true`，`--clean` 一键清零 `6→0` |
-| **Case 4** (边界与异常防呆) | Pitch 不一致（2.54mm vs 2.0mm / 2.50mm）、Pin 数不匹配、候选歧义、`cases/` 原地写回护栏 | 确定性物理防呆规则与歧义提示在 LLM 调用前精准 Fail-Fast 阻断 | — | `tests/test_discover.py`、`tests/test_geometry.py`、`tests/test_rules.py` 与 `tests/test_writeback.py` 全绿覆盖 |
+| **Case 1** (`case1_b2b_mirror`) | 2×5 双排针面对面扣合未镜像（`CASE1_1.H1` Bottom ↔ `CASE1_2.H1` Top） | 自动推断 `b2b_face_to_face` (`180°`)，10 对映射全部对齐，确定性检出 `2` 条 `3V3 ↔ GND` 短路（`CRITICAL`） | 2 条 `DETERMINISTIC` + 2 条 `CONFIRMED`（奇偶列互换 + 跨总线错位），见 [report.md](docs/evidence/case1_b2b_mirror/report.md) | 副本写回 `8` 条 `#D92B2B` 深红批注（双板各 4 条），`.esch2` `format validate` 全 `ok: true`，`--clean` 清零 `8→0`，见 [writeback_and_validate.json](docs/evidence/case1_b2b_mirror/writeback_and_validate.json) |
+| **Case 2** (`case2_fpc_reverse`) | 10Pin 0.5mm FPC 双上接座 + 同向排线 + 2P 机械耳（`Board1.FPC1` ↔ `Board2.FPC1`） | 自动识别 `fpc`（`top_contact + same_side`），过滤 2P 机械耳，识别 `fpc_reversed=true` 与 `4` 条电源短路 | 4 条 `DETERMINISTIC` + 1 条 `CONFIRMED`（10Pin 全序首尾反转），见 [report.md](docs/evidence/case2_fpc_reverse/report.md) | 副本写回 `10` 条 `#D92B2B` 深红批注（双板各 5 条），`.esch2` `format validate` 全 `ok: true`，`--clean` 清零 `10→0`，见 [writeback_and_validate.json](docs/evidence/case2_fpc_reverse/writeback_and_validate.json) |
+| **Case 3** (`case3_mixed_signal`) | 3.3V STM32 主控板 + 5V PCF8574 外设板 1×6 同向直插（`Board1.H1` ↔ `Board2.H2`） | 自动跳过 2P 电源端子 `H1` 并配对 `H1 ↔ H2`（`b2b_same_orientation` `0°`），6 对映射，`0` 误报 | 三模型 3/3 共识检出 `3` 条 `CONFIRMED`（I2C 缺上拉 + I2C 跨压域 + `CTRL_SIG` 跨压域），0 误报，见 [report.md](docs/evidence/case3_mixed_signal/report.md) | 副本写回 `6` 条 `#D92B2B` 深红批注（`Schematic1` y=`238.5..198.5`，`Schematic2` y=`420..380` 零压线），`.esch2` `format validate` 全 `ok: true`，`--clean` 清零 `6→0`，见 [writeback_and_validate.json](docs/evidence/case3_mixed_signal/writeback_and_validate.json) |
+| **Case 4** (边界与异常防呆) | Pitch 不一致（2.54mm vs 2.0mm / 2.50mm）、Pin 数不匹配、候选歧义、`cases/` 原地写回护栏 | 确定性物理防呆规则与歧义提示在 LLM 调用前精准 Fail-Fast 阻断 | — | `tests/test_discover.py`、`tests/test_geometry.py`、`tests/test_rules.py` 与 `tests/test_writeback.py` 全绿覆盖（52/52），见 [pytest_and_doctor.txt](docs/evidence/pytest_and_doctor.txt) |
+
+### 3 组标准案例一键复现命令
+
+> 说明：`cases/` 为仓库冻结基准目录，`boardlink writeback` 会主动阻断原地写回，基准复现请务必传入 `--out-project`；`lceda-pro format validate` 校验对象为 BoardLink 写回修改的原理图 `.esch2` 文件。
+
+```powershell
+# Case 1（2×5 双排针面对面未镜像）
+boardlink prepare --project cases/case1_b2b_mirror/project/核心板与扩展板.eprj3 --out-dir outputs/repro/case1
+# 若仅验证确定性规则可直接裁决（亦可附带宿主模型 review_primary.json）：
+boardlink adjudicate --mate outputs/repro/case1/mate_result.json --out-json outputs/repro/case1/report.json --out-md outputs/repro/case1/report.md
+boardlink writeback --report outputs/repro/case1/report.json --project cases/case1_b2b_mirror/project/核心板与扩展板.eprj3 --out-project outputs/repro/case1_annotated
+lceda-pro format validate --file outputs/repro/case1_annotated/sch/Schematic1/P1.esch2
+boardlink writeback --project outputs/repro/case1_annotated --clean
+
+# Case 2（10Pin FPC 双上接座 + 同向排线反转）
+boardlink prepare --project cases/case2_fpc_reverse/project/case2.eprj3 --out-dir outputs/repro/case2
+boardlink adjudicate --mate outputs/repro/case2/mate_result.json --out-json outputs/repro/case2/report.json --out-md outputs/repro/case2/report.md
+boardlink writeback --report outputs/repro/case2/report.json --project cases/case2_fpc_reverse/project/case2.eprj3 --out-project outputs/repro/case2_annotated
+lceda-pro format validate --file outputs/repro/case2_annotated/sch/Schematic1/P1.esch2
+boardlink writeback --project outputs/repro/case2_annotated --clean
+
+# Case 3（3.3V STM32 + 5V PCF8574 混合信号 + 零误报基准，含完整主流程语义审查）
+boardlink prepare --project cases/case3_mixed_signal/project/case3.eprj3 --out-dir outputs/repro/case3
+# 由宿主模型读取 SKILL.md 与 outputs/repro/case3/primary_input.json 生成 outputs/repro/case3/review_primary.json 后执行：
+boardlink adjudicate --mate outputs/repro/case3/mate_result.json --review outputs/repro/case3/review_primary.json --out-json outputs/repro/case3/report.json --out-md outputs/repro/case3/report.md
+boardlink writeback --report outputs/repro/case3/report.json --project cases/case3_mixed_signal/project/case3.eprj3 --out-project outputs/repro/case3_annotated
+lceda-pro format validate --file outputs/repro/case3_annotated/sch/Schematic1/P1.esch2
+boardlink writeback --project outputs/repro/case3_annotated --clean
+```
 
 ---
 

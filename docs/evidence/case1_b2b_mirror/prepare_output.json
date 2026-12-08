@@ -1,0 +1,33 @@
+{
+  "out_dir": "<REPO_ROOT>/outputs/audit_e2e/case1",
+  "mate_result": "<REPO_ROOT>/outputs/audit_e2e/case1/mate_result.json",
+  "primary_input": "<REPO_ROOT>/outputs/audit_e2e/case1/primary_input.json",
+  "blind_input": "<REPO_ROOT>/outputs/audit_e2e/case1/blind_input.json",
+  "discovered": true,
+  "connection_count": 1,
+  "pin_pair_count": 10,
+  "deterministic_finding_count": 2,
+  "discovery": [
+    {
+      "connection_id": "conn_H1_H1",
+      "board_a_name": "CASE1_1",
+      "board_a_ref": "H1",
+      "board_a_layer": "BOTTOM",
+      "board_b_name": "CASE1_2",
+      "board_b_ref": "H1",
+      "board_b_layer": "TOP",
+      "connector_kind": "header_dual",
+      "signal_pin_count": 10,
+      "pitch_mm": 2.54,
+      "inferred_mode": "b2b_face_to_face",
+      "rotation_offset_deg": 180.0,
+      "flip_axis": "y",
+      "contact_a": null,
+      "contact_b": null,
+      "cable_type": null,
+      "reason": "异层对接（BOTTOM <-> TOP），引脚数一致（10P）且 Pitch 匹配（2.54mm），推断为 b2b_face_to_face（rotation_offset_deg=180.0）。"
+    }
+  ],
+  "ambiguities": [],
+  "needs_user_confirmation": false
+}

@@ -3,7 +3,7 @@
 > **实测日期**：2026-12-07  
 > **实测环境**：Windows 11 x64，大陆版嘉立创 EDA 专业版桌面客户端  
 > **客户端版本**：`JLCEDA Pro 4.1.126.e878aa07`（Build `v41.2.1-jlc-sa-win-x64.6`）  
-> **可执行文件路径**：`D:/立创/lceda-pro/lceda-pro.exe`（已在 `PATH` 中，可直接调用 `lceda-pro`）  
+> **可执行文件路径**：`<JLCEDA_INSTALL_DIR>/lceda-pro.exe`（已在 `PATH` 中，可直接调用 `lceda-pro`）  
 > **桥接状态实测**：`lceda-pro doctor` → `ok: true`, `connected: true`, `versionMatch: true`  
 > **当前运行模式实测**：`lceda-pro mode query` → `HALF_OFFLINE`
 
@@ -43,6 +43,6 @@
 ## 3. Windows 调用关键避坑事项（实测确认）
 
 1. **PowerShell 直接捕获 stdout 为空**：`lceda-pro --help` 明确提示在 PowerShell 中不能使用 `$x = & lceda-pro ...` 或重定向 `>`，会得到空字符串。**在 Python 中应统一使用 `subprocess.run([exe, ...], capture_output=True, text=True, encoding="utf-8")` 调用**（本次已实测 100% 稳定捕获完整 UTF-8 JSON 输出）。
-2. **路径规范**：传给 CLI 及 `invoke` JS 的路径统一使用正斜杠 `/`（如 `D:/Antigravity/JLC/BoardLink/...`）。
+2. **路径规范**：传给 CLI 及 `invoke` JS 的路径统一使用正斜杠 `/`（如 `<REPO_ROOT>/...`）。
 3. **不关闭用户窗口**：`session list` 中 `origin: "user"` 的会话属于用户当前打开的工程，自动化桥接只操作并关闭自己 `open` 出的 `origin: "cli"` 会话（带 `--destroy`）。
 4. **允许写入目录约束**：`SYS_FileSystem` 仅允许读写 `config.json` 中 `APP_PROJECT_DIR` 列出的工程根目录及其子目录；离线 `.eprj3` 副本则可由 Python 直接解析任意路径。
