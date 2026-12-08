@@ -1,0 +1,19 @@
+{
+  "case_name": "case2_fpc_reverse",
+  "description": "主板与显示子板 10Pin FPC 双上接座配同向排线（触发 1<->10 首尾反转并导致 3V3<->GND 短路）",
+  "board_a": "./board_a_main",
+  "board_b": "./board_b_display",
+  "connections": [
+    {
+      "connection_id": "conn_fpc_display",
+      "board_a_ref": "J1",
+      "board_b_ref": "J1",
+      "mode": "fpc",
+      "contact_a": "top_contact",
+      "contact_b": "top_contact",
+      "cable_type": "same_side",
+      "pitch_tolerance_mm": 0.03,
+      "pad_tolerance_mm": 0.15
+    }
+  ]
+}

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from boardlink import cli
+from boardlink.geometry import load_mating_config
 from boardlink.models import DefectCategory, PinPair, Severity, Verdict
 from boardlink.rules import (
     check_electrical_mating,
@@ -365,6 +366,33 @@ class TestCliMateWithConfigAndElectricalRules(unittest.TestCase):
                 rc2 = cli.main(["mate", "--mating", str(bad_cfg)])
             self.assertEqual(rc2, 2)
             self.assertIn("connections", err2.getvalue())
+
+    def test_standard_case_skeletons_are_valid(self) -> None:
+        cases_dir = Path(__file__).resolve().parent.parent / "cases"
+        expected_cases = [
+            "case1_b2b_mirror",
+            "case2_fpc_reverse",
+            "case3_mixed_signal",
+        ]
+        for case_name in expected_cases:
+            case_dir = cases_dir / case_name
+            mating_path = case_dir / "mating.json"
+            expected_path = case_dir / "expected.json"
+            self.assertTrue(mating_path.is_file(), f"Missing {mating_path}")
+            self.assertTrue(expected_path.is_file(), f"Missing {expected_path}")
+
+            cfg = load_mating_config(mating_path)
+            self.assertEqual(cfg.case_name, case_name)
+            self.assertGreaterEqual(len(cfg.entries), 1)
+            for entry in cfg.entries:
+                self.assertAlmostEqual(entry.spec.pitch_tolerance_mm, 0.03)
+                self.assertAlmostEqual(entry.spec.pad_tolerance_mm, 0.15)
+
+            expected = json.loads(expected_path.read_text(encoding="utf-8"))
+            self.assertEqual(expected["case_name"], case_name)
+            self.assertIsInstance(expected["deterministic_expected"], list)
+            self.assertIsInstance(expected["llm_semantic_expected"], list)
+            self.assertIn("zero_false_positive_pins", expected)
 
 
 if __name__ == "__main__":

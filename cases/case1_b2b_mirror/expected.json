@@ -1,0 +1,81 @@
+{
+  "case_name": "case1_b2b_mirror",
+  "description": "2x5 双排针面对面未镜像案例预期检出缺陷清单（区分确定性规则与 LLM 语义审查）",
+  "deterministic_expected": [
+    {
+      "rule_prefix": "BL-ELEC-PWRGND",
+      "category": "power_conflict",
+      "severity": "CRITICAL",
+      "verdict": "DETERMINISTIC",
+      "connection_id": "conn_b2b_main",
+      "pin_pair": "J1.1 <-> J2.2",
+      "nets": ["3V3", "GND"],
+      "summary": "电源轨 3V3 与地网络 GND 直接短路"
+    },
+    {
+      "rule_prefix": "BL-ELEC-PWRGND",
+      "category": "power_conflict",
+      "severity": "CRITICAL",
+      "verdict": "DETERMINISTIC",
+      "connection_id": "conn_b2b_main",
+      "pin_pair": "J1.2 <-> J2.1",
+      "nets": ["GND", "3V3"],
+      "summary": "地网络 GND 与电源轨 3V3 直接短路"
+    },
+    {
+      "rule_prefix": "BL-ELEC-UARTDIR",
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "verdict": "DETERMINISTIC",
+      "connection_id": "conn_b2b_main",
+      "pin_pair": "J1.3 <-> J2.4",
+      "nets": ["UART_TX", "UART_TX"],
+      "summary": "UART_TX 与 UART_TX 发送方向对撞"
+    },
+    {
+      "rule_prefix": "BL-ELEC-UARTDIR",
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "verdict": "DETERMINISTIC",
+      "connection_id": "conn_b2b_main",
+      "pin_pair": "J1.4 <-> J2.3",
+      "nets": ["UART_RX", "UART_RX"],
+      "summary": "UART_RX 与 UART_RX 接收方向对撞"
+    }
+  ],
+  "llm_semantic_expected": [
+    {
+      "category": "spatial_mirror",
+      "severity": "CRITICAL",
+      "connection_id": "conn_b2b_main",
+      "pin_pairs": [
+        "J1.1 <-> J2.2",
+        "J1.2 <-> J2.1",
+        "J1.3 <-> J2.4",
+        "J1.4 <-> J2.3",
+        "J1.5 <-> J2.6",
+        "J1.6 <-> J2.5",
+        "J1.7 <-> J2.8",
+        "J1.8 <-> J2.7",
+        "J1.9 <-> J2.10",
+        "J1.10 <-> J2.9"
+      ],
+      "summary": "2x5 双排针面对面扣合未做封装镜像或层别翻转，导致奇偶列整排互换，建议将一端贴装层改至 BOTTOM 并镜像焊盘序或对调奇偶列网络"
+    },
+    {
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "connection_id": "conn_b2b_main",
+      "pin_pairs": [
+        "J1.5 <-> J2.6",
+        "J1.6 <-> J2.5",
+        "J1.7 <-> J2.8",
+        "J1.8 <-> J2.7",
+        "J1.9 <-> J2.10",
+        "J1.10 <-> J2.9"
+      ],
+      "summary": "奇偶列互换导致 SPI_SCK/SPI_MOSI、SPI_MISO/SPI_CS 与 I2C_SCL/I2C_SDA 全数交叉错位"
+    }
+  ],
+  "zero_false_positive_pins": []
+}

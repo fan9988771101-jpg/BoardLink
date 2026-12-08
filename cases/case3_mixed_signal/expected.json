@@ -1,0 +1,28 @@
+{
+  "case_name": "case3_mixed_signal",
+  "description": "3.3V 主控板连 5V 外设板混合信号案例预期检出缺陷清单与零误报基准",
+  "deterministic_expected": [],
+  "llm_semantic_expected": [
+    {
+      "category": "signal_level_dir",
+      "severity": "HIGH",
+      "connection_id": "conn_mixed_hdr",
+      "pin_pairs": ["J1.6 <-> J1.6"],
+      "summary": "Board A 3.3V 供电 MCU 的普通 GPIO 引脚 (PERI_IO) 无电平转换直连 Board B 5V 供电外设芯片逻辑引脚，存在 5V 倒灌或高电平阈值不兼容风险"
+    },
+    {
+      "category": "bus_floating",
+      "severity": "MEDIUM",
+      "connection_id": "conn_mixed_hdr",
+      "pin_pairs": ["J1.4 <-> J1.4", "J1.5 <-> J1.5"],
+      "summary": "跨板开漏总线 I2C_SCL / I2C_SDA 在 Board A 与 Board B 两端局部子电路均未检测到上拉电阻"
+    }
+  ],
+  "zero_false_positive_pins": [
+    "J1.1 <-> J1.1",
+    "J1.2 <-> J1.2",
+    "J1.3 <-> J1.3",
+    "J1.7 <-> J1.7",
+    "J1.8 <-> J1.8"
+  ]
+}
