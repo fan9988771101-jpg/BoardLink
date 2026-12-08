@@ -33,7 +33,7 @@ flowchart LR
     S2["Stage 2: Antigravity / Claude<br/>全新空白会话盲审 blind_input.json → review_claude.json"] --> S4
     S3["Stage 3: DeepSeek Harness<br/>跨平台独立盲审 blind_input.json → review_deepseek.json"] --> S4
     S4["Stage 4: boardlink adjudicate<br/>确定性 2/3 多数决裁决 → report.json + report.md"] --> S5
-    S5["Stage 5 (M5 预留): lceda-pro CLI<br/>仅写回 DETERMINISTIC / CONFIRMED"]
+    S5["Stage 5: boardlink writeback<br/>Copy-on-Write 副本写回 + format validate"]
 ```
 
 ### Stage 0 · 确定性打包（本地 CLI）
@@ -89,9 +89,38 @@ boardlink adjudicate `
 3. **多数决确认（`>= 2` 票）**：无确定性命中但获得 `>= 2` 位独立审委一致检出的缺陷（如 `3/3` 或 `2/3`），裁决为 `CONFIRMED`（`allow_writeback = true`）。
 4. **单模存疑降级（`1` 票）**：仅被 `1` 位审委检出（如 `1/3`、`1/2`、`1/1`），裁决降级为 `REVIEW_NEEDED`（保留于报告供人工复核，`allow_writeback = false`，严禁自动写回工程）。
 
-### Stage 5 · CLI 工程标注写回（M5 阶段启用）
+### Stage 5 · CLI 工程标注写回与格式校验（`boardlink writeback`）
 
-仅消费 `report.json` 中 `allow_writeback == true`（即 `DETERMINISTIC` 与 `CONFIRMED`）的缺陷条目，通过 `lceda-pro` CLI 将结构化审查标注写回目标 `.eprj3` 原理图（当前 M4 阶段不执行写回）。
+仅消费 `report.json` 中 `allow_writeback == true`（即 `DETERMINISTIC` 与 `CONFIRMED`）的缺陷条目，通过 `lceda-pro` CLI 将 `[BoardLink]` 结构化审查标注写回**副本 `.eprj3` 工程**的原理图，并在退出前对全部修改过的 `.esch2` 文件执行 `lceda-pro format validate` 校验：
+
+```powershell
+# 1. 写回前预演（推荐必选）：不启动 lceda-pro，生成写回清单 JSON 与 JS 脚本供人工预审
+boardlink writeback `
+  --report <out_dir>/report.json `
+  --mating <mating.json> `
+  --out-project outputs/writeback/<case>_annotated `
+  --dry-run
+
+# 2. 真实写回：Copy-on-Write 复制源工程至副本目录，调用 lceda-pro Source API 写回并完成格式校验
+boardlink writeback `
+  --report <out_dir>/report.json `
+  --mating <mating.json> `
+  --out-project outputs/writeback/<case>_annotated
+
+# 3. 幂等重跑 / 单独清理旧 [BoardLink] 标注：
+#    重跑同一 --out-project 或传入 --clean 会先清理已有 [BoardLink] 标注再写入新标注；
+#    不传 --report 仅传 --clean 时，仅清理全部 [BoardLink] 旧标注
+boardlink writeback `
+  --mating <mating.json> `
+  --out-project outputs/writeback/<case>_annotated `
+  --clean
+```
+
+**写回前确认门禁（缺一不可）**：
+1. **裁决门禁**：严格只写回 `verdict` 为 `DETERMINISTIC` 或 `CONFIRMED` 且 `allow_writeback != false` 的缺陷；任何 `REVIEW_NEEDED` 或 `REJECTED` 条目一律在门禁层拦截跳过（并在输出 JSON `gating.skipped_count` 记录跳过数量），严禁写回未达成共识的存疑项。
+2. **Copy-on-Write 基准保护**：`--out-project` 严禁指向源工程目录或 `cases/` 基准目录；所有修改仅作用于复制出的工程副本，确保冻结基准工程零污染。
+3. **预演确认与幂等防重叠**：正式写回前应先通过 `--dry-run` 核对 `gating`、`additions` 坐标与 `removals`；同一原理图重复执行写回时自动清理已有 `[BoardLink]` 文本图元，按接插件包围盒下方（或安全边界上方）固定行距 `20`（200 mil）垂直排列，避免叠字与遮挡器件主体。
+4. **Windows 会话与落盘校验铁律**：写回后强制调用 `SCH_SourceDocument.waitForPersistReady({ projectId })` 等待落盘完成，仅关闭本次创建的 `origin: "cli"` 会话（`--destroy`），严禁关闭用户桌面会话（`origin: "user"`），并对每个修改的 `.esch2` 文件执行 `lceda-pro format validate` 确认 `ok: true`。
 
 ---
 

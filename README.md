@@ -81,7 +81,7 @@ BoardLink/
 - [x] **M2 · 刚体几何投影与 FPC 映射引擎**：实现板对板直插与 FPC 排线的 100% 确定性 Pin-to-Pin 映射及单元测试。
 - [x] **M3 · 3 组真实双板 `.eprj3` 测试案例与单工程多板解析**：补齐单工程多板抽取与面对面异层刚体校准，归档 Case 1 ~ Case 3 真实 `.eprj3` 工程，冻结 `mating.json`/`expected.json` 基准并完成端到端回归测试。
 - [x] **M4 · 主审 + 独立盲审引擎与多模型兼容评测**：完成局部子电路提取、隔离盲审打包（`boardlink prepare`）、多模型投票裁决器（`boardlink adjudicate`）、自动盲审适配器（`boardlink review`）与正式 `SKILL.md`；在 Case 3 上完成双 Harness（Antigravity + DeepSeek Harness）× 三模型（Gemini + Claude + DeepSeek）实盘盲审与 3/3 多数决归档（`cases/case3_mixed_signal/sample_audit_report.md`）。
-- [ ] **M5 · `lceda-pro` CLI 工程标注写回与演示视频**：完成缺陷自动写回、修复复验闭环与全流程复现验证。
+- [x] **M5 · `lceda-pro` CLI 工程标注写回与闭环校验**：封装 `boardlink.eda_cli` 桥接层与 `boardlink writeback` 写回引擎（裁决门禁、Copy-on-Write 副本保护、幂等清理、`--dry-run` 预演、`waitForPersistReady` 落盘屏障与 `format validate` 校验）；在真实 `lceda-pro v4.1.126` 环境下完成 Case 3 与 Case 1 副本写回、网表复验与幂等重跑闭环验收。
 
 ---
 
@@ -116,7 +116,69 @@ BoardLink 采用 **「双 Harness（Antigravity + DeepSeek Harness）× 三模�
 3. **双端独立盲审（严格隔离）**：
    - 在 **Antigravity 空白 Claude 会话** 仅读取 `SKILL.md` 与 `blind_input.json`，输出 `review_claude.json`；
    - 在 **DeepSeek Harness** 独立会话仅读取 `SKILL.md` 与 `blind_input.json`，输出 `review_deepseek.json`（保留 `boardlink review` 作为 API/CLI 自动降级通道）。
-4. **确定性 2/3 多数决裁决**：`boardlink adjudicate --mate <out_dir>/mate_result.json --review <out_dir>/review_gemini.json --review <out_dir>/review_claude.json --review <out_dir>/review_deepseek.json --out-json <out_dir>/report.json --out-md <out_dir>/report.md`，输出投票矩阵并仅允许 `DETERMINISTIC` / `CONFIRMED`（`>=2/3`）进入 M5 写回。
+4. **确定性 2/3 多数决裁决**：`boardlink adjudicate --mate <out_dir>/mate_result.json --review <out_dir>/review_gemini.json --review <out_dir>/review_claude.json --review <out_dir>/review_deepseek.json --out-json <out_dir>/report.json --out-md <out_dir>/report.md`，输出投票矩阵并仅允许 `DETERMINISTIC` / `CONFIRMED`（`>=2/3`）进入写回。
+5. **Copy-on-Write 原理图标注写回与格式校验**：先执行 `boardlink writeback --report <out_dir>/report.json --mating <mating.json> --out-project outputs/writeback/<case>_annotated --dry-run` 预审，再去除 `--dry-run` 调用 `lceda-pro` CLI 将 `[BoardLink]` 标注写回副本 `.esch2` 并自动通过 `format validate` 校验（重复执行或传入 `--clean` 自动幂等去重）。
+
+---
+
+## 5 分钟端到端完整复现指南
+
+以下以真实案例 **Case 3（3.3V STM32 主控板 + 5V PCF8574 外设板）** 与 **Case 1（2×5 双排针面对面未镜像）** 为例，展示从解析、盲审、裁决到 `lceda-pro` 真实写回的完整命令序列（Windows PowerShell）：
+
+```powershell
+# 1. 环境与 EDA CLI 连通性自检（需本机安装嘉立创 EDA 专业版 v4.1.70+ 并配置 PATH）
+boardlink doctor
+pytest -v
+
+# 2. 确定性几何投影 + 局部子电路提取 + 隔离审查包生成
+boardlink prepare `
+  --mating cases/case3_mixed_signal/mating.json `
+  --out-dir outputs/case3_m4b
+
+# 3. 执行主审与独立盲审（遵循 SKILL.md 模板；或使用自动降级通道 boardlink review）
+#    产物：outputs/case3_m4b/review_gemini.json, review_claude.json, review_deepseek.json
+
+# 4. 确定性 2/3 多数决裁决
+boardlink adjudicate `
+  --mate outputs/case3_m4b/mate_result.json `
+  --review outputs/case3_m4b/review_gemini.json `
+  --review outputs/case3_m4b/review_claude.json `
+  --review outputs/case3_m4b/review_deepseek.json `
+  --out-json outputs/case3_m4b/audit_report.json `
+  --out-md outputs/case3_m4b/audit_report.md
+
+# 5. 写回前无头预演（--dry-run 不修改任何工程、不启动 lceda-pro）
+boardlink writeback `
+  --report outputs/case3_m4b/audit_report.json `
+  --mating cases/case3_mixed_signal/mating.json `
+  --out-project outputs/writeback/case3_annotated `
+  --dry-run
+
+# 6. 真实调用 lceda-pro 将 CONFIRMED 标注写回 Copy-on-Write 副本并自动 format validate
+boardlink writeback `
+  --report outputs/case3_m4b/audit_report.json `
+  --mating cases/case3_mixed_signal/mating.json `
+  --out-project outputs/writeback/case3_annotated
+
+# 7. 验证写回后副本仍可正常解析，且重复写回（--clean）幂等无叠字
+boardlink dump outputs/writeback/case3_annotated --board Board1
+boardlink writeback `
+  --report outputs/case3_m4b/audit_report.json `
+  --mating cases/case3_mixed_signal/mating.json `
+  --out-project outputs/writeback/case3_annotated `
+  --clean
+```
+
+---
+
+## Case 1 ~ Case 4 实测数据总表
+
+| 案例 | 物理接口与对接场景 | 确定性预检 (`prepare` / `mate`) | 语义盲审与裁决 (`adjudicate`) | CLI 真实写回与校验 (`writeback` + `format validate`) |
+| --- | --- | --- | --- | --- |
+| **Case 1** (`case1_b2b_mirror`) | 2×5 双排针面对面扣合未镜像（`CASE1_1.H1` Bottom ↔ `CASE1_2.H1` Top） | 10 对映射全部对齐，确定性检出 `2` 条 `3V3 ↔ GND` 短路（`CRITICAL`） | 2 条 `DETERMINISTIC`（`allow_writeback = true`） | 副本 `outputs/writeback/case1_annotated` 实测写回 `4` 条 `[BoardLink]`（`Schematic1` 2 条 + `Schematic2` 2 条），`format validate` 全 `ok: true`，重跑 `--clean` 幂等清理 4→4，`dump`/`mate` 网表无损 |
+| **Case 2** (`case2_fpc_reverse`) | 10Pin 0.5mm FPC 双上接座 + 同向排线 + 2P 机械耳（`Board1.FPC1` ↔ `Board2.FPC1`） | 过滤 2P 机械耳（`signal_pin_count=10`），识别 `fpc_reversed=true` 与 `4` 条电源短路 | 4 条 `DETERMINISTIC`（`CRITICAL`） | 回归测试全量覆盖确定性投影与规则检出（`tests/test_cases.py`） |
+| **Case 3** (`case3_mixed_signal`) | 3.3V STM32 主控板 + 5V PCF8574 外设板 1×6 同向直插（`Board1.H1` ↔ `Board2.H2`） | 6 对映射，`0` 条确定性缺陷（正常引脚 `GND`、`3V3`、`LED_DRV` 零误报） | 双 Harness × 三模型（Gemini + Claude + DeepSeek）`3/3` 全票共识检出 `3` 条 `CONFIRMED`（I2C 缺上拉 + I2C 跨压域 + `CTRL_SIG` 跨压域），0 误报 | 副本 `outputs/writeback/case3_annotated` 实测写回 `6` 条 `[BoardLink]`（`H1` 3 条 + `H2` 3 条），`waitForPersistReady` 落盘耗时 `559ms`，`format validate` 全 `ok: true`，重跑 `--clean` 幂等清理 6→6，`dump`/`mate` 网表无损 |
+| **Case 4** (边界与异常防呆) | Pitch 不一致（2.54mm vs 2.0mm / 2.50mm）、Pin 数不匹配、缺失 `PAD_NET` | 确定性物理防呆规则在 LLM 调用前精准 Fail-Fast 阻断 | — | `tests/test_geometry.py`、`tests/test_rules.py` 与 `tests/test_writeback.py` 门禁全绿覆盖 |
 
 ---
 

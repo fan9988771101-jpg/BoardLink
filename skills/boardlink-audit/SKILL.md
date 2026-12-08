@@ -27,4 +27,13 @@ boardlink adjudicate --mate <out_dir>/mate_result.json `
   --review <out_dir>/review_claude.json `
   --review <out_dir>/review_deepseek.json `
   --out-json <out_dir>/report.json --out-md <out_dir>/report.md
+
+# 5. Copy-on-Write writeback preview (--dry-run) & live JLCEDA Pro writeback
+boardlink writeback --report <out_dir>/report.json `
+  --mating <mating.json> `
+  --out-project outputs/writeback/<case>_annotated --dry-run
+
+boardlink writeback --report <out_dir>/report.json `
+  --mating <mating.json> `
+  --out-project outputs/writeback/<case>_annotated
 ```
