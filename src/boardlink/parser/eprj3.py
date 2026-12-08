@@ -186,6 +186,20 @@ class ParsedBoard:
     pcb_files: list[Path] = field(default_factory=list)
     components: dict[str, ComponentRecord] = field(default_factory=dict)
     nets: dict[str, list[NetEndpoint]] = field(default_factory=dict)
+    pad_net_count: int = 0
+
+    def validate_pcb_netlist(self) -> None:
+        """Ensure `.epcb2` and `PAD_NET` records exist (no `.esch2` wire topology fallback)."""
+        if not self.pcb_files:
+            raise ValueError(
+                f"工程 '{self.name}'（{self.project_root}）缺失 .epcb2 PCB 文件。"
+                "BoardLink 确定性依赖 PCB 焊盘坐标与 PAD_NET 网表，请先在嘉立创 EDA 中将原理图更新到 PCB 并保存。"
+            )
+        if self.pad_net_count == 0 and not self.nets:
+            raise ValueError(
+                f"工程 '{self.name}' 的 .epcb2 中缺失 PAD_NET 网表记录。"
+                "BoardLink 不做 .esch2 导线拓扑猜测，请先在嘉立创 EDA 中执行“设计 -> 原理图更新到 PCB”并保存工程。"
+            )
 
     def get_component(self, refdes: str) -> ComponentRecord:
         if refdes not in self.components:
@@ -514,7 +528,8 @@ def _parse_schematics(
                     rec.symbol_pins.update(symbol_pin_map[symbol_uuid])
 
 
-def _parse_pcbs(pcb_files: list[Path], components: dict[str, ComponentRecord]) -> None:
+def _parse_pcbs(pcb_files: list[Path], components: dict[str, ComponentRecord]) -> int:
+    pad_net_count = 0
     for pcb_file in pcb_files:
         blocks = parse_record_stream(pcb_file)
         footprint_blocks = {b.uuid: b for b in blocks if b.doc_type == "FOOTPRINT"}
@@ -546,6 +561,7 @@ def _parse_pcbs(pcb_files: list[Path], components: dict[str, ComponentRecord]) -
                     pad_local_id = _as_str(arr[3])
                     net_val = _as_str(pn_data.get("padNet"))
                     pad_net_by_id[(comp_id_ref, pad_local_id)] = net_val
+                    pad_net_count += 1
                     if net_val:
                         pad_net_by_num[(comp_id_ref, pad_num_ref)] = net_val
 
@@ -621,6 +637,7 @@ def _parse_pcbs(pcb_files: list[Path], components: dict[str, ComponentRecord]) -
                 )
                 rec.pads = pads
                 rec.pitch_mm = _estimate_pitch_mm(pads)
+    return pad_net_count
 
 
 def _build_net_index(components: dict[str, ComponentRecord]) -> dict[str, list[NetEndpoint]]:
@@ -665,7 +682,7 @@ def _build_net_index(components: dict[str, ComponentRecord]) -> dict[str, list[N
     return nets
 
 
-def parse_eprj3(project_path: str | Path) -> ParsedBoard:
+def parse_eprj3(project_path: str | Path, *, require_pcb: bool = False) -> ParsedBoard:
     """Deterministically parse a JLCEDA / EasyEDA Pro `.eprj3` folder project."""
     project_root, manifest_path = _resolve_project_paths(project_path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -678,10 +695,10 @@ def parse_eprj3(project_path: str | Path) -> ParsedBoard:
 
     components: dict[str, ComponentRecord] = {}
     _parse_schematics(sch_files, components)
-    _parse_pcbs(pcb_files, components)
+    pad_net_count = _parse_pcbs(pcb_files, components)
     nets = _build_net_index(components)
 
-    return ParsedBoard(
+    board = ParsedBoard(
         name=board_name,
         project_root=project_root,
         manifest_path=manifest_path,
@@ -689,4 +706,8 @@ def parse_eprj3(project_path: str | Path) -> ParsedBoard:
         pcb_files=pcb_files,
         components=components,
         nets=nets,
+        pad_net_count=pad_net_count,
     )
+    if require_pcb:
+        board.validate_pcb_netlist()
+    return board

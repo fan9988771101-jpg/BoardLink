@@ -34,6 +34,58 @@ class LayerSide(str, Enum):
     BOTTOM = "BOTTOM"
 
 
+class MatingMode(str, Enum):
+    B2B_FACE_TO_FACE = "b2b_face_to_face"
+    B2B_SAME_ORIENTATION = "b2b_same_orientation"
+    FPC = "fpc"
+
+
+class FpcContactSide(str, Enum):
+    TOP_CONTACT = "top_contact"
+    BOTTOM_CONTACT = "bottom_contact"
+
+
+class FpcCableType(str, Enum):
+    SAME_SIDE = "same_side"
+    OPPOSITE_SIDE = "opposite_side"
+
+
+@dataclass(frozen=True)
+class MatingSpec:
+    """Declarative physical mating specification between Board A and Board B."""
+
+    connection_id: str
+    board_a_ref: str
+    board_b_ref: str
+    mode: MatingMode
+    rotation_offset_deg: float = 0.0
+    flip_axis: str = "y"
+    anchor_pin_a: str | None = None
+    anchor_pin_b: str | None = None
+    contact_a: FpcContactSide | None = None
+    contact_b: FpcContactSide | None = None
+    cable_type: FpcCableType | None = None
+    pitch_tolerance_mm: float = 0.05
+    pad_tolerance_mm: float = 0.25
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "connection_id": self.connection_id,
+            "board_a_ref": self.board_a_ref,
+            "board_b_ref": self.board_b_ref,
+            "mode": self.mode.value,
+            "rotation_offset_deg": self.rotation_offset_deg,
+            "flip_axis": self.flip_axis,
+            "anchor_pin_a": self.anchor_pin_a,
+            "anchor_pin_b": self.anchor_pin_b,
+            "contact_a": self.contact_a.value if self.contact_a is not None else None,
+            "contact_b": self.contact_b.value if self.contact_b is not None else None,
+            "cable_type": self.cable_type.value if self.cable_type is not None else None,
+            "pitch_tolerance_mm": self.pitch_tolerance_mm,
+            "pad_tolerance_mm": self.pad_tolerance_mm,
+        }
+
+
 @dataclass(frozen=True)
 class PadGeometry:
     """Single pad physical coordinate in board-level millimeters."""
@@ -177,6 +229,22 @@ class PinPair:
     displacement_mm: float = 0.0
     board_a_context: dict[str, Any] = field(default_factory=dict)
     board_b_context: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self, include_context: bool = False) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "connection_id": self.connection_id,
+            "board_a_ref": self.board_a_ref,
+            "board_a_pin": self.board_a_pin,
+            "board_a_net": self.board_a_net,
+            "board_b_ref": self.board_b_ref,
+            "board_b_pin": self.board_b_pin,
+            "board_b_net": self.board_b_net,
+            "displacement_mm": round(self.displacement_mm, 4),
+        }
+        if include_context:
+            data["board_a_context"] = self.board_a_context
+            data["board_b_context"] = self.board_b_context
+        return data
 
 
 @dataclass
