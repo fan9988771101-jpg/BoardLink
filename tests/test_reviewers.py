@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import tempfile
 import unittest
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from boardlink import cli
 from boardlink.models import DefectCategory, Severity, Verdict
+from boardlink.reviewers.dsh import (
+    ReviewerNotConfiguredError,
+    load_env_file,
+    probe_blind_review_backends,
+    resolve_runtime_env,
+    run_blind_review,
+    run_dsh_cli_review,
+    run_openai_compat_review,
+)
 from boardlink.reviewers.schema import (
     ReviewerSchemaError,
     extract_json_from_llm_text,
@@ -171,6 +182,178 @@ Checking CTRL_SIG voltage domains: STM32 3V3 vs PCF8574T +5V.
                 pairs["6"]["board_b_context"]["passive_components"][0]["role"],
                 "series",
             )
+
+
+class TestBlindReviewAdapter(unittest.TestCase):
+    def _sample_blind_packet(self) -> dict:
+        return {
+            "schema_version": "1.0",
+            "packet_type": "blind_review_input",
+            "packet_id": "blind_audit_packet",
+            "connections": [
+                {
+                    "connection_id": "conn_mixed_hdr",
+                    "pin_pairs": [
+                        {
+                            "board_a_ref": "H1",
+                            "board_a_pin": "5",
+                            "board_a_net": "CTRL_SIG",
+                            "board_b_ref": "H2",
+                            "board_b_pin": "5",
+                            "board_b_net": "CTRL_SIG",
+                        }
+                    ],
+                }
+            ],
+        }
+
+    def _valid_llm_json_text(self, reviewer_id: str = "deepseek", model: str = "deepseek-reasoner") -> str:
+        payload = {
+            "reviewer_id": reviewer_id,
+            "model": model,
+            "findings": [
+                {
+                    "category": "signal_level_dir",
+                    "severity": "HIGH",
+                    "connection_id": "conn_mixed_hdr",
+                    "title": "3.3V 与 +5V 跨压域直连",
+                    "pin_pairs": ["H1.5 <-> H2.5"],
+                    "evidence": "STM32F103C8T6 (3V3) 直连 PCF8574T (+5V)",
+                    "recommendation": "增加电平转换器件",
+                }
+            ],
+        }
+        return f"<think>reasoning...</think>\n```json\n{json.dumps(payload, ensure_ascii=False)}\n```"
+
+    def test_env_file_loading_and_real_env_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text(
+                "# comment\n"
+                "DEEPSEEK_API_KEY='from_dotenv'\n"
+                'DEEPSEEK_MODEL="deepseek-reasoner"\n',
+                encoding="utf-8",
+            )
+            parsed = load_env_file(env_path)
+            self.assertEqual(parsed["DEEPSEEK_API_KEY"], "from_dotenv")
+            self.assertEqual(parsed["DEEPSEEK_MODEL"], "deepseek-reasoner")
+
+            with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "from_os_env"}, clear=True):
+                merged = resolve_runtime_env(env_path)
+                self.assertEqual(merged["DEEPSEEK_API_KEY"], "from_os_env")
+                self.assertEqual(merged["DEEPSEEK_MODEL"], "deepseek-reasoner")
+
+    def test_dsh_cli_review_stdin_and_file_template_modes(self) -> None:
+        packet = self._sample_blind_packet()
+        llm_text = self._valid_llm_json_text(reviewer_id="deepseek", model="deepseek-chat")
+
+        # 1. Stdin mode via BOARDLINK_DSH_CMD
+        with (
+            patch.dict(os.environ, {"BOARDLINK_DSH_CMD": "dsh run --silent"}, clear=True),
+            patch("boardlink.reviewers.dsh.shutil.which", return_value=None),
+            patch("boardlink.reviewers.dsh.subprocess.run") as mock_run,
+        ):
+            mock_run.return_value = subprocess.CompletedProcess(
+                args=["dsh", "run", "--silent"],
+                returncode=0,
+                stdout=llm_text,
+                stderr="",
+            )
+            out = run_dsh_cli_review(packet, reviewer_id="deepseek", model="deepseek-chat")
+            self.assertEqual(out.reviewer_id, "deepseek")
+            self.assertEqual(len(out.findings), 1)
+            self.assertIsNotNone(mock_run.call_args.kwargs["input"])
+
+        # 2. {prompt_file} + {output_file} template mode
+        def _fake_file_cmd(cmd_args, **kwargs):
+            out_idx = cmd_args.index("--out") + 1
+            Path(cmd_args[out_idx]).write_text(llm_text, encoding="utf-8")
+            return subprocess.CompletedProcess(args=cmd_args, returncode=0, stdout="", stderr="")
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("boardlink.reviewers.dsh.subprocess.run", side_effect=_fake_file_cmd) as mock_run2,
+        ):
+            out2 = run_dsh_cli_review(
+                packet,
+                dsh_cmd="dsh exec --prompt {prompt_file} --out {output_file} --model {model}",
+                reviewer_id="deepseek",
+                model="deepseek-reasoner",
+            )
+            self.assertEqual(out2.findings[0].category, DefectCategory.SIGNAL_LEVEL_DIR)
+            self.assertIsNone(mock_run2.call_args.kwargs["input"])
+
+    def test_openai_compat_review_with_mocked_urlopen(self) -> None:
+        packet = self._sample_blind_packet()
+        llm_text = self._valid_llm_json_text(reviewer_id="deepseek", model="deepseek-reasoner")
+        api_resp_bytes = json.dumps(
+            {"choices": [{"message": {"content": llm_text}}]}
+        ).encode("utf-8")
+
+        fake_cm = MagicMock()
+        fake_cm.__enter__.return_value = BytesIO(api_resp_bytes)
+        fake_cm.__exit__.return_value = False
+
+        with (
+            patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test-123"}, clear=True),
+            patch("boardlink.reviewers.dsh.urllib.request.urlopen", return_value=fake_cm) as mock_open,
+        ):
+            out = run_openai_compat_review(
+                packet, reviewer_id="deepseek", model="deepseek-reasoner"
+            )
+            self.assertEqual(out.reviewer_id, "deepseek")
+            self.assertEqual(out.model, "deepseek-reasoner")
+            self.assertEqual(len(out.findings), 1)
+            req = mock_open.call_args.args[0]
+            self.assertEqual(req.full_url, "https://api.deepseek.com/v1/chat/completions")
+            self.assertEqual(req.headers["Authorization"], "Bearer sk-test-123")
+
+    def test_auto_priority_and_unconfigured_graceful_error(self) -> None:
+        packet = self._sample_blind_packet()
+        llm_text = self._valid_llm_json_text(reviewer_id="deepseek", model="deepseek-chat")
+
+        # When both DSH and API key exist, auto prefers DSH
+        with (
+            patch.dict(
+                os.environ,
+                {"BOARDLINK_DSH_CMD": "dsh run", "DEEPSEEK_API_KEY": "sk-abc"},
+                clear=True,
+            ),
+            patch("boardlink.reviewers.dsh.shutil.which", return_value=None),
+            patch(
+                "boardlink.reviewers.dsh.subprocess.run",
+                return_value=subprocess.CompletedProcess(["dsh"], 0, stdout=llm_text, stderr=""),
+            ),
+        ):
+            out, used = run_blind_review(packet)
+            self.assertEqual(used, "dsh")
+            self.assertEqual(len(out.findings), 1)
+
+        # When neither DSH nor API key is configured, raises ReviewerNotConfiguredError & CLI exits 2 cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            in_file = tmp_path / "blind_input.json"
+            out_file = tmp_path / "review_deepseek.json"
+            in_file.write_text(json.dumps(packet), encoding="utf-8")
+
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch("boardlink.reviewers.dsh.shutil.which", return_value=None),
+                patch("pathlib.Path.cwd", return_value=tmp_path),
+            ):
+                probe = probe_blind_review_backends()
+                self.assertIsNone(probe["recommended_backend"])
+                with self.assertRaises(ReviewerNotConfiguredError) as ctx:
+                    run_blind_review(packet)
+                self.assertIn("DEEPSEEK_API_KEY", str(ctx.exception))
+
+                err_buf = StringIO()
+                with patch("sys.stderr", err_buf):
+                    rc = cli.main(
+                        ["review", "--input", str(in_file), "--out", str(out_file)]
+                    )
+                self.assertEqual(rc, 2)
+                self.assertIn("DEEPSEEK_API_KEY", err_buf.getvalue())
 
 
 if __name__ == "__main__":

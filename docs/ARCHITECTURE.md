@@ -68,16 +68,26 @@ connections:
 
 ---
 
-## 3. 审查输出与双模型裁决契约
+## 3. 审查输出、隔离盲审流与多模型裁决契约
 
-所有审查器（确定性规则、主审、独立盲审）统一输出标准 `Finding` 对象：
+所有审查器（确定性规则、主审、独立盲审）统一输出标准 `Finding` 对象（`ReviewerOutput` 契约定义于 `src/boardlink/reviewers/schema.py`）：
 
-- `id`: 唯一缺陷编号（如 `BL-MIRROR-001`）
+- `id`: 唯一缺陷编号（如 `BL-MIRROR-001` / `BL-ADJ-SIG-001`）
 - `category`: 5 大维度枚举之一（`spatial_mirror` / `power_conflict` / `signal_level_dir` / `bus_floating` / `physical_mismatch`）
 - `severity`: `CRITICAL` / `HIGH` / `MEDIUM` / `INFO`
 - `connection_id`: 所属对接关系 ID
-- `pin_pairs`: 涉及的物理引脚对列表（如 `["J1.1 <-> J2.2"]`）
-- `evidence`: 必须引用确定性解析出的网络名、器件位号、层别/坐标或上下拉拓扑
+- `pin_pairs`: 涉及的物理引脚对列表（如 `["H1.5 <-> H2.5"]`）
+- `evidence`: 必须引用确定性解析出的网络名、器件位号、IC 供电轨或上下拉拓扑
 - `recommendation`: 可执行的工程修复建议
-- `verdict`: 裁决状态（`CONFIRMED` / `DETERMINISTIC` / `REVIEW_NEEDED` / `REJECTED`）
-- `sources`: 检出该缺陷的来源列表（如 `["deterministic_rules", "google/gemini", "deepseek/deepseek-reasoner"]`）
+- `verdict`: 裁决状态（`DETERMINISTIC` / `CONFIRMED` / `REVIEW_NEEDED` / `REJECTED`）
+- `allow_writeback`: 是否允许 M5 写回原理图（仅 `DETERMINISTIC` 与 `CONFIRMED` 为 `true`）
+- `sources`: 检出该缺陷的来源列表（如 `["deterministic_rules.electrical"]` 或 `["gemini", "claude", "deepseek"]`）
+
+### M4 解耦式三步工作流
+
+1. **`boardlink prepare --mating <mating.json> --out-dir <dir>`**：执行几何映射、确定性规则与 `src/boardlink/context.py` 局部子电路提取（含直连器件、有源 IC `power_rails` / `supply_voltages_v`、上下拉电阻 `pull_up_resistors` / `pull_down_resistors` 与串联链路），输出 `mate_result.json`、`primary_input.json` 与脱敏隔离的 `blind_input.json`。
+2. **`boardlink review --input <blind_input.json> --out <review_deepseek.json>`**：优先调用本地 DSH CLI 或 OpenAI 兼容 API（如 DeepSeek，密钥仅从环境变量 / `.env` 读取）对 `blind_input.json` 执行独立盲审。
+3. **`boardlink adjudicate --mate <mate_result.json> --review <r1.json> [--review <r2.json> ...] --out-json <report.json> --out-md <report.md>`**：自适应聚合任意份数审委报告，按 `(connection_id, canonical_pin_pairs, category)` 对齐并执行硬裁决规则：
+   - 确定性规则命中 → `DETERMINISTIC`（模型不可推翻，允许写回）；
+   - ≥ 2 位独立审委命中（如 `3/3`、`2/3`、`2/2`）→ `CONFIRMED`（允许写回）；
+   - 仅 1 位审委命中（如 `1/3`、`1/2`、`1/1`）→ 降级为 `REVIEW_NEEDED`（保留供人工复核，禁止写回）。

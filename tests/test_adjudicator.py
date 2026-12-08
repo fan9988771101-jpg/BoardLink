@@ -17,7 +17,11 @@ from boardlink.adjudicator import (
     render_audit_report_markdown,
 )
 from boardlink.models import DefectCategory, Finding, PinPair, Severity, Verdict
-from boardlink.reviewers.schema import ReviewerOutput, save_reviewer_output, validate_reviewer_output
+from boardlink.reviewers.schema import (
+    ReviewerOutput,
+    save_reviewer_output,
+    validate_reviewer_output,
+)
 
 
 def _make_review(

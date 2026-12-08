@@ -10,6 +10,7 @@ from typing import Any
 
 from boardlink.models import DefectCategory, Finding, Severity, Verdict
 
+
 class ReviewerSchemaError(ValueError):
     """Raised when a reviewer payload fails strict `ReviewerOutput` schema validation."""
 

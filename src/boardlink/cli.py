@@ -7,7 +7,6 @@ import json
 import platform
 import shutil
 import sys
-
 from pathlib import Path
 
 from boardlink import __version__
@@ -26,22 +25,31 @@ from boardlink.geometry import (
     mate_boards,
 )
 from boardlink.parser import parse_eprj3
+from boardlink.reviewers.dsh import (
+    DEFAULT_REVIEWER_ID,
+    BlindReviewError,
+    ReviewerNotConfiguredError,
+    probe_blind_review_backends,
+    run_blind_review,
+)
 from boardlink.reviewers.schema import (
     REVIEWER_OUTPUT_JSON_SCHEMA,
     ReviewerSchemaError,
     load_reviewer_output,
+    save_reviewer_output,
 )
 from boardlink.rules import check_electrical_mating, check_physical_mating
 
 
 def _cmd_doctor() -> int:
-    """Inspect local runtime and JLCEDA / EasyEDA Pro CLI availability."""
+    """Inspect local runtime, JLCEDA CLI, and blind-review backend availability."""
     info = {
         "boardlink_version": __version__,
         "python": platform.python_version(),
         "os": f"{platform.system()} {platform.release()}",
         "lceda_pro_in_path": shutil.which("lceda-pro"),
         "easyeda_pro_in_path": shutil.which("easyeda-pro"),
+        "blind_review": probe_blind_review_backends(),
     }
     print(json.dumps(info, ensure_ascii=False, indent=2))
     return 0
@@ -440,6 +448,52 @@ def _cmd_adjudicate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_review(args: argparse.Namespace) -> int:
+    """Run automated non-interactive blind review against `blind_input.json`."""
+    try:
+        in_path = Path(args.input).resolve()
+        if not in_path.is_file():
+            raise FileNotFoundError(f"未找到盲审输入包文件: {in_path}")
+        blind_packet = json.loads(in_path.read_text(encoding="utf-8"))
+        if not isinstance(blind_packet, dict):
+            raise ValueError("盲审输入包顶层必须为 JSON 对象。")
+
+        output, used_backend = run_blind_review(
+            blind_packet,
+            input_path=in_path,
+            backend=args.backend,
+            reviewer_id=args.reviewer_id,
+            model=args.model,
+            base_url=args.base_url,
+            api_key_env=args.api_key_env,
+            dsh_cmd=args.dsh_cmd,
+            env_file=args.env_file,
+            timeout_sec=args.timeout,
+        )
+        out_path = save_reviewer_output(output, args.out)
+    except (
+        ReviewerNotConfiguredError,
+        BlindReviewError,
+        ReviewerSchemaError,
+        ValueError,
+        FileNotFoundError,
+        json.JSONDecodeError,
+        OSError,
+    ) as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+    summary = {
+        "out": str(out_path),
+        "backend": used_backend,
+        "reviewer_id": output.reviewer_id,
+        "model": output.model,
+        "finding_count": len(output.findings),
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boardlink",
@@ -582,6 +636,59 @@ def build_parser() -> argparse.ArgumentParser:
         "--out-md",
         help="可选：人类可读 Markdown 审查报告输出路径",
     )
+
+    p_rev = sub.add_parser(
+        "review",
+        help="非交互式调用本地 DSH CLI 或 OpenAI 兼容 API（如 DeepSeek）对 blind_input.json 执行自动盲审",
+    )
+    p_rev.add_argument(
+        "--input",
+        required=True,
+        help="隔离盲审包 blind_input.json 路径",
+    )
+    p_rev.add_argument(
+        "--out",
+        required=True,
+        help="标准审委输出 JSON 路径（如 review_deepseek.json）",
+    )
+    p_rev.add_argument(
+        "--backend",
+        choices=["auto", "dsh", "api"],
+        default="auto",
+        help="盲审调用后端：auto（优先 DSH CLI，次选 API）/ dsh / api（默认 auto）",
+    )
+    p_rev.add_argument(
+        "--reviewer-id",
+        default=DEFAULT_REVIEWER_ID,
+        help=f"审委标识（默认 {DEFAULT_REVIEWER_ID}）",
+    )
+    p_rev.add_argument(
+        "--model",
+        help="覆盖模型名（默认读取 DEEPSEEK_MODEL 或 deepseek-chat）",
+    )
+    p_rev.add_argument(
+        "--base-url",
+        help="OpenAI 兼容 API Base URL（默认读取 DEEPSEEK_BASE_URL 或 https://api.deepseek.com/v1）",
+    )
+    p_rev.add_argument(
+        "--api-key-env",
+        default="DEEPSEEK_API_KEY",
+        help="读取 API Key 的环境变量名（默认 DEEPSEEK_API_KEY）",
+    )
+    p_rev.add_argument(
+        "--dsh-cmd",
+        help="自定义 DSH CLI 命令模板（支持 {prompt_file} / {input_file} / {output_file} / {model}）",
+    )
+    p_rev.add_argument(
+        "--env-file",
+        help="可选：.env 文件路径（默认自动探测当前目录 .env）",
+    )
+    p_rev.add_argument(
+        "--timeout",
+        type=int,
+        default=180,
+        help="单次调用超时秒数（默认 180）",
+    )
     return parser
 
 
@@ -600,6 +707,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_prepare(args)
     if args.command == "adjudicate":
         return _cmd_adjudicate(args)
+    if args.command == "review":
+        return _cmd_review(args)
     parser.print_help()
     return 0
 
