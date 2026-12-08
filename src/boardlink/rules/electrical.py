@@ -341,32 +341,31 @@ def check_electrical_mating(pin_pairs: Sequence[PinPair]) -> list[Finding]:
             continue
 
         # 2. Conflicting nominal voltage rails directly connected
-        if pwr_a and pwr_b and volt_a is not None and volt_b is not None:
-            if abs(volt_a - volt_b) > 0.05:
-                findings.append(
-                    Finding(
-                        id=f"BL-ELEC-VOLT-{pair.connection_id}-{pair.board_a_pin}_{pair.board_b_pin}",
-                        category=DefectCategory.POWER_CONFLICT,
-                        severity=Severity.CRITICAL,
-                        connection_id=pair.connection_id,
-                        title=(
-                            f"不同标称电压电源轨直连冲突 "
-                            f"({net_a} [{_format_voltage(volt_a)}] <-> {net_b} [{_format_voltage(volt_b)}])"
-                        ),
-                        pin_pairs=[pair_label],
-                        evidence=(
-                            f"{pair.board_a_ref}.{pair.board_a_pin} ({net_a}, 标称 {_format_voltage(volt_a)}) 与 "
-                            f"{pair.board_b_ref}.{pair.board_b_pin} ({net_b}, 标称 {_format_voltage(volt_b)}) 直连，"
-                            "双端电源压差超出允许范围，将造成反向灌电或过压损坏。"
-                        ),
-                        recommendation=(
-                            "核对双端电源轨连接定义，隔离不同电压域或改接至同标称电压电源引脚。"
-                        ),
-                        verdict=Verdict.DETERMINISTIC,
-                        sources=[_SOURCE_TAG],
-                    )
+        if pwr_a and pwr_b and volt_a is not None and volt_b is not None and abs(volt_a - volt_b) > 0.05:
+            findings.append(
+                Finding(
+                    id=f"BL-ELEC-VOLT-{pair.connection_id}-{pair.board_a_pin}_{pair.board_b_pin}",
+                    category=DefectCategory.POWER_CONFLICT,
+                    severity=Severity.CRITICAL,
+                    connection_id=pair.connection_id,
+                    title=(
+                        f"不同标称电压电源轨直连冲突 "
+                        f"({net_a} [{_format_voltage(volt_a)}] <-> {net_b} [{_format_voltage(volt_b)}])"
+                    ),
+                    pin_pairs=[pair_label],
+                    evidence=(
+                        f"{pair.board_a_ref}.{pair.board_a_pin} ({net_a}, 标称 {_format_voltage(volt_a)}) 与 "
+                        f"{pair.board_b_ref}.{pair.board_b_pin} ({net_b}, 标称 {_format_voltage(volt_b)}) 直连，"
+                        "双端电源压差超出允许范围，将造成反向灌电或过压损坏。"
+                    ),
+                    recommendation=(
+                        "核对双端电源轨连接定义，隔离不同电压域或改接至同标称电压电源引脚。"
+                    ),
+                    verdict=Verdict.DETERMINISTIC,
+                    sources=[_SOURCE_TAG],
                 )
-                continue
+            )
+            continue
 
         # 3. Explicit UART TX-TX / RX-RX direction collision
         dir_a = classify_uart_direction(net_a)

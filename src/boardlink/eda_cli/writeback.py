@@ -129,7 +129,7 @@ def filter_writeback_findings(
     """
     raw_findings = report_data.get("findings")
     if not isinstance(raw_findings, list):
-        raise ValueError("审查报告缺少有效的 findings 数组。")
+        raise ValueError("审查报告缺少有效的 findings 数组。")  # noqa: TRY004
 
     eligible: list[dict[str, Any]] = []
     skipped_by_verdict: dict[str, int] = {}

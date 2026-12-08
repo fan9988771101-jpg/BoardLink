@@ -150,7 +150,7 @@ def load_mate_result(path: str | Path) -> dict[str, Any]:
         raise FileNotFoundError(f"未找到 mate 结果文件: {file_path}")
     raw = json.loads(file_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
-        raise ValueError(f"mate 结果顶层必须为 JSON 对象: {file_path}")
+        raise ValueError(f"mate 结果顶层必须为 JSON 对象: {file_path}")  # noqa: TRY004
 
     connections = raw.get("connections")
     pin_pairs: list[PinPair] = []
@@ -319,9 +319,7 @@ def adjudicate_reviews(
             recommendation = _merge_unique_texts(rec_texts)
             finding_id = primary_det.id
         else:
-            if reviewer_total == 1:
-                verdict = Verdict.CONFIRMED
-            elif vote_count >= 2:
+            if reviewer_total == 1 or vote_count >= 2:
                 verdict = Verdict.CONFIRMED
             else:
                 verdict = Verdict.REVIEW_NEEDED

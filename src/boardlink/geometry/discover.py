@@ -10,7 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from boardlink.geometry.mating import _pin_natural_key
-from boardlink.geometry.preprocess import estimate_signal_pitch_mm, partition_signal_pads
+from boardlink.geometry.preprocess import (
+    estimate_signal_pitch_mm,
+    partition_signal_pads,
+)
 from boardlink.geometry.spec import (
     FpcCableType,
     FpcContactSide,

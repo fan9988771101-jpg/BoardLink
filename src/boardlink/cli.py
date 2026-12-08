@@ -510,7 +510,7 @@ def _cmd_review(args: argparse.Namespace) -> int:
             raise FileNotFoundError(f"未找到盲审输入包文件: {in_path}")
         blind_packet = json.loads(in_path.read_text(encoding="utf-8"))
         if not isinstance(blind_packet, dict):
-            raise ValueError("盲审输入包顶层必须为 JSON 对象。")
+            raise ValueError("盲审输入包顶层必须为 JSON 对象。")  # noqa: TRY004
 
         output, used_backend = run_blind_review(
             blind_packet,

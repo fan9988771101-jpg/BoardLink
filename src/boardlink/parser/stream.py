@@ -54,8 +54,7 @@ def parse_record_line(line: str) -> tuple[dict[str, Any], dict[str, Any] | None]
         return header, None
 
     rest = parts[1]
-    if rest.endswith("|"):
-        rest = rest[:-1]
+    rest = rest.removesuffix("|")
     rest = rest.strip()
     if not rest:
         return header, None

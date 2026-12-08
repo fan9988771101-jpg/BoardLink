@@ -9,7 +9,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from boardlink.models import Board, Connector, ConnectorSpec, LayerSide, PadGeometry, Pin
+from boardlink.models import (
+    Board,
+    Connector,
+    ConnectorSpec,
+    LayerSide,
+    PadGeometry,
+    Pin,
+)
 from boardlink.parser.stream import DocumentBlock, parse_record_stream
 
 MIL_TO_MM = 0.0254

@@ -151,6 +151,7 @@ class EdaCliBridge:
         try:
             proc = subprocess.run(
                 cmd,
+                check=False,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

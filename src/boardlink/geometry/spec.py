@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -211,7 +211,7 @@ def load_mating_config(
             top_board_b_name = raw.get("board_b_name")
             case_name = str(raw.get("case_name") or raw.get("connection_id") or cfg_path.stem)
     else:
-        raise ValueError("mating 配置文件顶层必须是 JSON 对象或连接数组。")
+        raise ValueError("mating 配置文件顶层必须是 JSON 对象或连接数组。")  # noqa: TRY004
 
     if not raw_items:
         raise ValueError("mating 配置文件至少需要包含一条连接定义。")
@@ -219,7 +219,7 @@ def load_mating_config(
     entries: list[MatingEntry] = []
     for item in raw_items:
         if not isinstance(item, dict):
-            raise ValueError("connections 数组中的每条连接定义必须是 JSON 对象。")
+            raise ValueError("connections 数组中的每条连接定义必须是 JSON 对象。")  # noqa: TRY004
         board_a_name = _resolve_board_name(
             override_name=board_a_name_override,
             entry_value=item.get("board_a_name"),

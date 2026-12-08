@@ -82,8 +82,10 @@ def check_physical_mating(mating: MatingResult) -> list[Finding]:
                         f"({mating.pitch_a_mm:.2f}mm vs {mating.pitch_b_mm:.2f}mm)"
                     ),
                     pin_pairs=[
-                        f"{spec.board_a_ref}(pitch={mating.pitch_a_mm:.4f}mm) <-> "
-                        f"{spec.board_b_ref}(pitch={mating.pitch_b_mm:.4f}mm)"
+                        (
+                            f"{spec.board_a_ref}(pitch={mating.pitch_a_mm:.4f}mm) <-> "
+                            f"{spec.board_b_ref}(pitch={mating.pitch_b_mm:.4f}mm)"
+                        )
                     ],
                     evidence=(
                         f"{mating.board_a_name}.{spec.board_a_ref} 实测焊盘间距 {mating.pitch_a_mm:.4f} mm，"
@@ -115,8 +117,10 @@ def check_physical_mating(mating: MatingResult) -> list[Finding]:
             )
             evidence_parts = [
                 f"对接模式 {spec.mode.value}（rotation_offset={spec.rotation_offset_deg}°）对齐容差 ±{spec.pad_tolerance_mm:.2f} mm。",
-                f"成功配对 {len(mating.pin_pairs)} 对（最大位移 {mating.max_displacement_mm:.4f} mm），"
-                f"未配对总数 {unmatched_total} 个。",
+                (
+                    f"成功配对 {len(mating.pin_pairs)} 对（最大位移 {mating.max_displacement_mm:.4f} mm），"
+                    f"未配对总数 {unmatched_total} 个。"
+                ),
             ]
             if details:
                 evidence_parts.append("明细：" + "; ".join(details[:8]))

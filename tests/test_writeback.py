@@ -344,15 +344,15 @@ def test_live_writeback_closes_cli_session_even_on_invoke_failure(tmp_path: Path
         patch.object(bridge, "open_project", side_effect=_mock_open),
         patch.object(bridge, "invoke_code_file", side_effect=_mock_invoke),
         patch.object(bridge, "close_session", side_effect=_mock_close),
+        pytest.raises(EdaCliError, match="simulated invoke failure"),
     ):
-        with pytest.raises(EdaCliError, match="simulated invoke failure"):
-            execute_writeback(
-                report_path=report_path,
-                mating_path=CASE3_MATING,
-                out_project=out_copy,
-                dry_run=False,
-                bridge=bridge,
-            )
+        execute_writeback(
+            report_path=report_path,
+            mating_path=CASE3_MATING,
+            out_project=out_copy,
+            dry_run=False,
+            bridge=bridge,
+        )
 
     assert closed_sessions == ["cli-fail-sess"]
 

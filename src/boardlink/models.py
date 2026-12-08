@@ -93,7 +93,7 @@ class MatingSpec:
     def from_dict(cls, data: dict[str, Any]) -> MatingSpec:
         """Construct a `MatingSpec` from a JSON-compatible dictionary."""
         if not isinstance(data, dict):
-            raise ValueError("连接定义必须为 JSON 对象。")
+            raise ValueError("连接定义必须为 JSON 对象。")  # noqa: TRY004
 
         board_a_ref = str(data.get("board_a_ref") or "").strip()
         board_b_ref = str(data.get("board_b_ref") or "").strip()
