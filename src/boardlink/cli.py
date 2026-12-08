@@ -22,6 +22,7 @@ from boardlink.geometry import (
     FpcContactSide,
     MatingMode,
     MatingSpec,
+    discover_mating_config,
     load_mating_config,
     mate_boards,
 )
@@ -140,16 +141,29 @@ def _run_mating_entry(
 def _cmd_mate(args: argparse.Namespace) -> int:
     """Run deterministic geometric mating and physical/electrical rules on two `.eprj3` boards."""
     try:
-        if args.mating:
-            config = load_mating_config(
-                args.mating,
-                board_a_override=args.board_a,
-                board_b_override=args.board_b,
-                board_a_name_override=args.board_a_name,
-                board_b_name_override=args.board_b_name,
-                pitch_tolerance_override=args.pitch_tolerance,
-                pad_tolerance_override=args.pad_tolerance,
-            )
+        if args.mating and args.project:
+            raise ValueError("--mating 与 --project 不能同时传入，请择一使用。")
+        if args.mating or args.project:
+            if args.project:
+                config = discover_mating_config(
+                    args.project,
+                    pitch_tolerance_mm=(
+                        args.pitch_tolerance if args.pitch_tolerance is not None else 0.03
+                    ),
+                    pad_tolerance_mm=(
+                        args.pad_tolerance if args.pad_tolerance is not None else 0.15
+                    ),
+                )
+            else:
+                config = load_mating_config(
+                    args.mating,
+                    board_a_override=args.board_a,
+                    board_b_override=args.board_b,
+                    board_a_name_override=args.board_a_name,
+                    board_b_name_override=args.board_b_name,
+                    pitch_tolerance_override=args.pitch_tolerance,
+                    pad_tolerance_override=args.pad_tolerance,
+                )
             board_cache: dict[tuple[Path, str | None], object] = {}
 
             def _get_board(path: Path, board_name: str | None) -> object:
@@ -182,11 +196,17 @@ def _cmd_mate(args: argparse.Namespace) -> int:
                     all_findings.extend(f.to_dict() for f in findings)
                 payload = {
                     "case_name": config.case_name,
-                    "mating_file": str(config.source_path),
+                    "mating_file": str(config.source_path) if not config.discovered else None,
+                    "project_file": str(config.source_path) if config.discovered else None,
+                    "discovered": config.discovered,
                     "connection_count": len(conn_payloads),
                     "connections": conn_payloads,
                     "findings": all_findings,
                 }
+                if config.discovered:
+                    payload["discovery"] = list(config.discovery_notes)
+                    payload["ambiguities"] = list(config.ambiguities)
+                    payload["needs_user_confirmation"] = bool(config.ambiguities)
         else:
             board_b_path = args.board_b
             if (
@@ -268,7 +288,23 @@ _BLIND_REVIEW_INSTRUCTIONS = (
 def _cmd_prepare(args: argparse.Namespace) -> int:
     """Prepare `mate_result.json`, `primary_input.json`, and isolated `blind_input.json`."""
     try:
-        config = load_mating_config(args.mating)
+        if bool(args.mating) == bool(args.project):
+            raise ValueError("必须且只能提供 --mating 或 --project 之一。")
+        config = (
+            discover_mating_config(args.project)
+            if args.project
+            else load_mating_config(args.mating)
+        )
+        if not config.entries and config.ambiguities:
+            amb_payload = {
+                "ok": False,
+                "needs_user_confirmation": True,
+                "project_file": str(config.source_path),
+                "ambiguities": list(config.ambiguities),
+                "message": "检测到多组同规格接插件候选歧义，无法自动唯一配对，请询问用户确认或通过 --mating 显式覆盖。",
+            }
+            print(json.dumps(amb_payload, ensure_ascii=False, indent=2))
+            return 2
         board_cache: dict[tuple[Path, str | None], object] = {}
 
         def _get_board(path: Path, board_name: str | None) -> object:
@@ -337,18 +373,25 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
         mate_result_payload = {
             "schema_version": "1.0",
             "case_name": config.case_name,
-            "mating_file": str(config.source_path),
+            "mating_file": str(config.source_path) if not config.discovered else None,
+            "project_file": str(config.source_path) if config.discovered else None,
+            "discovered": config.discovered,
             "board_a": board_a_label,
             "board_b": board_b_label,
             "connection_count": len(mate_connections),
             "connections": mate_connections,
             "findings": deterministic_findings,
         }
+        if config.discovered:
+            mate_result_payload["discovery"] = list(config.discovery_notes)
+            mate_result_payload["ambiguities"] = list(config.ambiguities)
+            mate_result_payload["needs_user_confirmation"] = bool(config.ambiguities)
 
         primary_input_payload = {
             "schema_version": "1.0",
             "packet_type": "primary_review_input",
             "case_name": config.case_name,
+            "discovered": config.discovered,
             "board_a": board_a_label,
             "board_b": board_b_label,
             "review_instructions": _BLIND_REVIEW_INSTRUCTIONS,
@@ -357,6 +400,10 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
             "deterministic_findings": deterministic_findings,
             "output_schema": REVIEWER_OUTPUT_JSON_SCHEMA,
         }
+        if config.discovered:
+            primary_input_payload["discovery"] = list(config.discovery_notes)
+            primary_input_payload["ambiguities"] = list(config.ambiguities)
+            primary_input_payload["needs_user_confirmation"] = bool(config.ambiguities)
 
         blind_input_payload = {
             "schema_version": "1.0",
@@ -395,10 +442,15 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
         "mate_result": str(mate_path),
         "primary_input": str(primary_path),
         "blind_input": str(blind_path),
+        "discovered": config.discovered,
         "connection_count": len(mate_connections),
         "pin_pair_count": total_pin_pairs,
         "deterministic_finding_count": len(deterministic_findings),
     }
+    if config.discovered:
+        summary["discovery"] = list(config.discovery_notes)
+        summary["ambiguities"] = list(config.ambiguities)
+        summary["needs_user_confirmation"] = bool(config.ambiguities)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 
@@ -571,6 +623,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--mating",
         help="mating.json 配置文件路径（支持单个或多个连接定义，可与 --board-a/--board-b 覆盖联用）",
     )
+    p_mate.add_argument(
+        "--project",
+        help="单工程多板 .eprj3 目录或清单路径（省略 --mating，自动扫描接插件并推断对接关系）",
+    )
     p_mate.add_argument("--board-a", help="Board A 的 .eprj3 工程目录或清单路径")
     p_mate.add_argument("--board-a-name", help="可选：单工程多板模式下 Board A 的子板名")
     p_mate.add_argument("--ref-a", help="Board A 目标接插件位号（如 J1）")
@@ -636,8 +692,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_prepare.add_argument(
         "--mating",
-        required=True,
-        help="mating.json 配置文件路径",
+        default=None,
+        help="mating.json 配置文件路径（与 --project 二选一）",
+    )
+    p_prepare.add_argument(
+        "--project",
+        default=None,
+        help="单工程多板 .eprj3 目录或清单路径（免手写 mating.json，自动发现接插件配对）",
     )
     p_prepare.add_argument(
         "--out-dir",

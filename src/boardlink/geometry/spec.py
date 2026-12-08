@@ -113,12 +113,15 @@ class MatingEntry:
 
 @dataclass(frozen=True)
 class MatingConfig:
-    """Loaded `mating.json` configuration supporting single or multi-connection runs."""
+    """Loaded `mating.json` or auto-discovered mating configuration."""
 
     source_path: Path
     case_name: str
     is_multi: bool
     entries: list[MatingEntry]
+    discovered: bool = False
+    ambiguities: tuple[dict[str, Any], ...] = ()
+    discovery_notes: tuple[dict[str, Any], ...] = ()
 
 
 def _resolve_board_path(
