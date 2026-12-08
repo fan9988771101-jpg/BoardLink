@@ -236,7 +236,7 @@ class TestAdjudicator(unittest.TestCase):
         self.assertEqual(zero_report.findings, [])
         self.assertEqual(zero_report.confirmed_count, 0)
 
-    def test_two_model_and_single_model_graceful_degradation_and_self_dedup(self) -> None:
+    def test_two_model_majority_and_single_model_default_mode(self) -> None:
         mate_data = {
             "case_name": "degrade_test",
             "board_a": "A",
@@ -244,7 +244,7 @@ class TestAdjudicator(unittest.TestCase):
             "pin_pairs": [],
             "deterministic_findings": [],
         }
-        # 2 models: 2/2 -> CONFIRMED, 1/2 -> REVIEW_NEEDED
+        # Multi-model (>=2): 2/2 -> CONFIRMED, 1/2 -> REVIEW_NEEDED
         r2 = adjudicate_reviews(
             mate_data,
             [
@@ -252,22 +252,41 @@ class TestAdjudicator(unittest.TestCase):
                 _make_review("deepseek", "d", [_ctrl_sig_finding()]),
             ],
         )
+        self.assertEqual(r2.metadata["adjudication_mode"], "multi_model_majority")
         self.assertEqual(r2.metadata["reviewer_count"], 2)
         self.assertEqual(r2.findings[0].verdict, Verdict.CONFIRMED)
+        self.assertTrue(r2.findings[0].allow_writeback)
         self.assertEqual(r2.findings[1].verdict, Verdict.REVIEW_NEEDED)
+        self.assertFalse(r2.findings[1].allow_writeback)
 
-        # 1 model only (even if it repeats same finding twice): 1/1 -> REVIEW_NEEDED (never self-confirm)
+        # Single-model default (1 reviewer): semantic findings confirm directly with allow_writeback=True
+        # Duplicate findings from the same reviewer still deduplicate to 1 vote / 1 finding.
         r1 = adjudicate_reviews(
             mate_data,
             [
-                _make_review("gemini", "g", [_ctrl_sig_finding(), _ctrl_sig_finding()]),
+                _make_review(
+                    "gemini",
+                    "Gemini 2.5 Pro (Antigravity)",
+                    [_ctrl_sig_finding(), _ctrl_sig_finding()],
+                ),
             ],
         )
+        self.assertEqual(r1.metadata["adjudication_mode"], "single_model")
         self.assertEqual(r1.metadata["reviewer_count"], 1)
         self.assertEqual(len(r1.findings), 1)
-        self.assertEqual(r1.findings[0].verdict, Verdict.REVIEW_NEEDED)
-        self.assertFalse(r1.findings[0].allow_writeback)
+        self.assertEqual(r1.findings[0].verdict, Verdict.CONFIRMED)
+        self.assertTrue(r1.findings[0].allow_writeback)
+        self.assertEqual(r1.confirmed_count, 1)
         self.assertEqual(r1.metadata["vote_matrix"][0]["vote_ratio"], "1/1")
+        self.assertEqual(
+            r1.metadata["vote_matrix"][0]["supporting_models"],
+            ["Gemini 2.5 Pro (Antigravity)"],
+        )
+
+        md_single = render_audit_report_markdown(r1)
+        self.assertIn("single_model", md_single)
+        self.assertIn("Gemini 2.5 Pro (Antigravity)", md_single)
+        self.assertIn("允许写回", md_single)
 
     def test_cli_adjudicate_generates_json_and_markdown_matrix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

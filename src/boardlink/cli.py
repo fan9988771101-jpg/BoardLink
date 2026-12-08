@@ -492,6 +492,7 @@ def _cmd_adjudicate(args: argparse.Namespace) -> int:
         "case_name": report.case_name,
         "out_json": str(out_json),
         "out_md": str(out_md_path) if out_md_path else None,
+        "adjudication_mode": report.metadata.get("adjudication_mode"),
         "reviewer_count": report.metadata.get("reviewer_count", 0),
         "finding_count": len(report.findings),
         "confirmed_count": report.confirmed_count,

@@ -242,6 +242,13 @@ def adjudicate_reviews(
         reviewer_findings_by_id[rev.reviewer_id].extend(rev.findings)
 
     reviewer_ids = list(reviewer_meta.keys())
+    reviewer_total = len(reviewer_ids)
+    if reviewer_total == 0:
+        adjudication_mode = "deterministic_only"
+    elif reviewer_total == 1:
+        adjudication_mode = "single_model"
+    else:
+        adjudication_mode = "multi_model_majority"
 
     # Group findings by (connection_id, canonical_pin_pairs, category)
     GroupKey = tuple[str, tuple[str, ...], DefectCategory]
@@ -312,7 +319,9 @@ def adjudicate_reviews(
             recommendation = _merge_unique_texts(rec_texts)
             finding_id = primary_det.id
         else:
-            if vote_count >= 2:
+            if reviewer_total == 1:
+                verdict = Verdict.CONFIRMED
+            elif vote_count >= 2:
                 verdict = Verdict.CONFIRMED
             else:
                 verdict = Verdict.REVIEW_NEEDED
@@ -353,9 +362,10 @@ def adjudicate_reviews(
             "title": title,
             "deterministic_hit": bool(det_list),
             "votes": {rid: (rid in by_rev) for rid in reviewer_ids},
+            "supporting_models": [reviewer_meta[rid] for rid in supporting_ids],
             "vote_count": vote_count,
-            "reviewer_total": len(reviewer_ids),
-            "vote_ratio": f"{vote_count}/{len(reviewer_ids)}",
+            "reviewer_total": reviewer_total,
+            "vote_ratio": f"{vote_count}/{reviewer_total}",
             "verdict": verdict.value,
             "allow_writeback": finding.allow_writeback,
         }
@@ -390,10 +400,11 @@ def adjudicate_reviews(
 
     metadata: dict[str, Any] = {
         "schema_version": "1.0",
+        "adjudication_mode": adjudication_mode,
         "reviewers": [
             {"reviewer_id": rid, "model": reviewer_meta[rid]} for rid in reviewer_ids
         ],
-        "reviewer_count": len(reviewer_ids),
+        "reviewer_count": reviewer_total,
         "verdict_summary": verdict_summary,
         "writeback_allowed_count": sum(1 for f in adjudicated_findings if f.allow_writeback),
         "vote_matrix": vote_matrix,
@@ -414,6 +425,20 @@ def render_audit_report_markdown(report: AuditReport) -> str:
     meta = report.metadata or {}
     reviewers = meta.get("reviewers") or []
     reviewer_ids = [str(r["reviewer_id"]) for r in reviewers]
+    model_by_id = {str(r["reviewer_id"]): str(r.get("model") or r["reviewer_id"]) for r in reviewers}
+    adjudication_mode = str(
+        meta.get("adjudication_mode")
+        or (
+            "deterministic_only"
+            if len(reviewers) == 0
+            else ("single_model" if len(reviewers) == 1 else "multi_model_majority")
+        )
+    )
+    mode_label = {
+        "deterministic_only": "仅确定性规则预检",
+        "single_model": "单模型默认审查（直接裁决为 CONFIRMED 允许写回）",
+        "multi_model_majority": "多模型独立盲审多数决（>=2 票 CONFIRMED，单票降级 REVIEW_NEEDED）",
+    }.get(adjudication_mode, adjudication_mode)
     verdict_summary = meta.get("verdict_summary") or {}
     vote_matrix = meta.get("vote_matrix") or []
 
@@ -424,7 +449,8 @@ def render_audit_report_markdown(report: AuditReport) -> str:
         "",
         f"- **工程对插关系**：`{report.board_a}` ↔ `{report.board_b}`",
         f"- **物理映射引脚数**：{len(report.pin_pairs)} 对",
-        f"- **参评盲审模型数**：{len(reviewers)} 位"
+        f"- **裁决模式**：`{adjudication_mode}` — {mode_label}",
+        f"- **参评审委模型**：{len(reviewers)} 位"
         + (
             "（"
             + "、".join(f"`{r['reviewer_id']}`: `{r['model']}`" for r in reviewers)
@@ -492,6 +518,10 @@ def render_audit_report_markdown(report: AuditReport) -> str:
     else:
         for f in report.findings:
             wb = "允许写回" if f.allow_writeback else "禁止写回（仅人工复核）"
+            source_labels = [
+                f"`{s} ({model_by_id[s]})`" if s in model_by_id else f"`{s}`"
+                for s in f.sources
+            ]
             lines.extend(
                 [
                     f"### [{f.verdict.value}] `{f.id}` — {f.title}",
@@ -499,7 +529,7 @@ def render_audit_report_markdown(report: AuditReport) -> str:
                     f"- **类别 / 严重度**：`{f.category.value}` / **{f.severity.value}**",
                     f"- **所属连接**：`{f.connection_id}`",
                     f"- **涉及引脚对**：{', '.join(f'`{p}`' for p in f.pin_pairs)}",
-                    f"- **检出模型与规则来源**：{', '.join(f'`{s}`' for s in f.sources)}",
+                    f"- **检出模型与规则来源**：{', '.join(source_labels)}",
                     f"- **写回策略**：{wb}",
                     f"- **网表证据**：{f.evidence}",
                     f"- **修复建议**：{f.recommendation}",
