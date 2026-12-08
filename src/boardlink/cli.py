@@ -16,6 +16,7 @@ from boardlink.adjudicator import (
     render_audit_report_markdown,
 )
 from boardlink.context import enrich_pin_pairs_context
+from boardlink.eda_cli import EdaCliError, execute_writeback
 from boardlink.geometry import (
     FpcCableType,
     FpcContactSide,
@@ -494,6 +495,38 @@ def _cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_writeback(args: argparse.Namespace) -> int:
+    """Write gated (`DETERMINISTIC` / `CONFIRMED`) findings back to a `.eprj3` schematic copy."""
+    try:
+        if not args.report and not args.clean:
+            raise ValueError("必须提供 --report 审查报告路径（或仅传入 --clean 执行清理）。")
+        headless = str(args.headless).lower() != "false"
+        result = execute_writeback(
+            report_path=args.report,
+            mating_path=args.mating,
+            out_project=args.out_project,
+            dry_run=bool(args.dry_run),
+            clean=bool(args.clean),
+            side=args.side,
+            headless=headless,
+            cli_executable=args.cli_exe,
+            timeout_sec=int(args.timeout),
+        )
+    except (
+        EdaCliError,
+        ValueError,
+        KeyError,
+        FileNotFoundError,
+        json.JSONDecodeError,
+        OSError,
+    ) as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result.get("ok") else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boardlink",
@@ -689,6 +722,59 @@ def build_parser() -> argparse.ArgumentParser:
         default=180,
         help="单次调用超时秒数（默认 180）",
     )
+
+    p_wb = sub.add_parser(
+        "writeback",
+        help="通过 lceda-pro CLI 将已确认（DETERMINISTIC/CONFIRMED）缺陷写回 .eprj3 副本原理图并做格式校验",
+    )
+    p_wb.add_argument(
+        "--report",
+        default=None,
+        help="裁决报告 audit_report.json 路径（仅传 --clean 时可省略）",
+    )
+    p_wb.add_argument(
+        "--mating",
+        required=True,
+        help="mating.json 配置文件路径",
+    )
+    p_wb.add_argument(
+        "--out-project",
+        required=True,
+        help="Copy-on-Write 目标工程副本输出目录（严禁指向源工程或 cases/ 目录）",
+    )
+    p_wb.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="无头预演模式：不启动 lceda-pro，仅生成目标写回清单 JSON 与 JS 脚本",
+    )
+    p_wb.add_argument(
+        "--clean",
+        action="store_true",
+        help="清理同一原理图上已有的 [BoardLink] 旧标注（可单独使用或与 --report 联用）",
+    )
+    p_wb.add_argument(
+        "--side",
+        choices=["both", "a", "b"],
+        default="both",
+        help="标注写回目标板侧：both（默认双侧）/ a / b",
+    )
+    p_wb.add_argument(
+        "--headless",
+        choices=["true", "false"],
+        default="true",
+        help="lceda-pro open 是否使用无头渲染窗口（默认 true）",
+    )
+    p_wb.add_argument(
+        "--cli-exe",
+        default=None,
+        help="可选：显式指定 lceda-pro / easyeda-pro 可执行文件路径",
+    )
+    p_wb.add_argument(
+        "--timeout",
+        type=int,
+        default=120,
+        help="CLI 调用超时秒数（默认 120）",
+    )
     return parser
 
 
@@ -709,6 +795,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_adjudicate(args)
     if args.command == "review":
         return _cmd_review(args)
+    if args.command == "writeback":
+        return _cmd_writeback(args)
     parser.print_help()
     return 0
 
